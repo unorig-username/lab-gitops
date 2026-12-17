@@ -89,6 +89,7 @@ Files must not end in a newline that the app would read as part of the value (`p
 ### Going live
 
 1. On the node: `sudo install -d -o 10001 -g 10001 /srv/data/sitewatch/changedetection /srv/data/sitewatch/runs`.
+   Also load the crawl's AppArmor profile: `sudo install -m 644 node/apparmor/sitewatch-crawl /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/sitewatch-crawl`.
 2. Create the tunnel (`cloudflared tunnel create sitewatch-lab`, `cloudflared tunnel route dns` for the four hostnames) and the Access applications.
 3. Create the namespaces first so the Secrets have somewhere to go: `kubectl apply -f platform/cloudflared/namespace.yaml -f apps-src/sitewatch/namespace.yaml`.
 4. Create every Secret above except `cd-api-key`.
