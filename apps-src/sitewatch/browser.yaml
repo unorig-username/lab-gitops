@@ -60,6 +60,11 @@ spec:
               memory: 4Gi
               ephemeral-storage: 2Gi
           securityContext:
+            # Own AppArmor profile (node/apparmor/sitewatch-browser): under containerd's default one the
+            # supervisor cannot kill finished Chromes on this host, so each check leaked a browser.
+            appArmorProfile:
+              type: Localhost
+              localhostProfile: sitewatch-browser
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
