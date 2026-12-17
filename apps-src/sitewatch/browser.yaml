@@ -30,9 +30,10 @@ spec:
               value: /tmp
             - name: LOG_LEVEL
               value: INFO
-            # Each Chrome needs roughly 300-500 MiB; changedetection runs 3 fetch workers.
+            # Each Chrome peaks near 1 GiB on heavy pages and old ones are slow to exit, so 4 at
+            # once was OOMKilled at 3Gi; changedetection runs 2 fetch workers to match.
             - name: MAX_CONCURRENT_CHROME_PROCESSES
-              value: "4"
+              value: "2"
             - name: SCREEN_WIDTH
               value: "1280"
             - name: SCREEN_HEIGHT
@@ -52,11 +53,11 @@ spec:
           resources:
             requests:
               cpu: 500m
-              memory: 1536Mi
+              memory: 2Gi
               ephemeral-storage: 256Mi
             limits:
               cpu: "3"
-              memory: 3Gi
+              memory: 4Gi
               ephemeral-storage: 2Gi
           securityContext:
             allowPrivilegeEscalation: false
