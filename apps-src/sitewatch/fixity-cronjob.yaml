@@ -1,6 +1,5 @@
 # Weekly long-term storage check: re-hash every kept WACZ against its recorded sha256, write
-# /runs/fixity.json, email on missing or mismatched files and when the volume passes 50% / 80%,
-# and remove crawl scratch older than a day (runs that died).
+# /runs/fixity.json, and email on missing or mismatched files and when the volume passes 50% / 80%.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -9,6 +8,8 @@ metadata:
 spec:
   schedule: "30 4 * * 0"
   timeZone: America/Chicago
+  # Paused with the archive CronJob: the pinned v0.4.0 has no fixity command. Unpause with the digest bump.
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 3
@@ -40,7 +41,7 @@ spec:
             - name: fixity
               # ghcr.io/unorig-username/sitewatch:v0.4.0
               image: ghcr.io/unorig-username/sitewatch@sha256:d93a1aa4b723d6a8f12c62ed4386a8ab6b0a4d34db3058e2f6b94227513486e3
-              args: [fixity, --runs-dir, /runs, --scratch-dir, /scratch]
+              args: [fixity, --runs-dir, /runs]
               env:
                 # Optional until the Apprise URL exists; without it fixity.json is still written.
                 - name: APPRISE_URL
@@ -56,15 +57,11 @@ spec:
                   drop: [ALL]
               volumeMounts:
                 - {name: runs, mountPath: /runs}
-                - {name: scratch, mountPath: /scratch}
                 - {name: tmp, mountPath: /tmp}
           volumes:
             - name: runs
               persistentVolumeClaim:
                 claimName: runs
-            - name: scratch
-              persistentVolumeClaim:
-                claimName: scratch
             - name: tmp
               emptyDir:
                 sizeLimit: 128Mi

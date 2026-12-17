@@ -9,6 +9,10 @@ spec:
   # plan picks only the captures that are due, so most hours crawl little or nothing.
   schedule: "17 * * * *"
   timeZone: America/Chicago
+  # Paused until the sitewatch release with per-site captures is tagged: the pinned v0.4.0 has no per-capture
+  # plan or seal. Unpause in the same commit that bumps the image digests here, in fixity-cronjob.yaml and in
+  # the generated admission-policy.yaml.
+  suspend: true
   concurrencyPolicy: Forbid
   # A run missed by more than an hour (node down) is skipped, not started late.
   startingDeadlineSeconds: 3600
@@ -107,14 +111,14 @@ spec:
               env:
                 - name: HOME
                   value: /tmp
-                - &podname
-                  name: POD_NAME
-                  valueFrom:
-                    fieldRef: {fieldPath: metadata.name}
               resources:
-                # /crawl is on the data disk now; ephemeral storage only covers its /tmp (2Gi).
-                requests: {cpu: "1", memory: 2Gi, ephemeral-storage: 1Gi}
-                limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 4Gi}
+                # The pod's ephemeral limit is the largest of these; it must cover /crawl (50Gi), its /tmp
+                # and /dev/shm. Browsertrix stops at sizeLimit 10 GB, so the request stays well below.
+                # This limit is what bounds a hijacked crawl's writes (kubelet evicts the pod), so /crawl
+                # stays an emptyDir: a hostPath PV on the data disk has no enforced size and shares the
+                # filesystem with earlier runs' evidence and changedetection's datastore.
+                requests: {cpu: "1", memory: 2Gi, ephemeral-storage: 12Gi}
+                limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 60Gi}
               # Own AppArmor profile (node/apparmor/sitewatch-crawl): containerd's default one stops the
               # crawler from signalling its own redis-server and Xvfb on this host, so every crawl exited 1.
               securityContext:
@@ -127,8 +131,7 @@ spec:
                   localhostProfile: sitewatch-crawl
               volumeMounts:
                 - {name: work, mountPath: /work, readOnly: true}
-                # This pod's own directory on the scratch volume; other runs' scratch stays out of sight.
-                - {name: crawl, mountPath: /crawl, subPathExpr: $(POD_NAME)}
+                - {name: crawl, mountPath: /crawl}
                 # Own /tmp (HOME): a shared one would let a hijacked browser plant Python user-site
                 # files that seal, which holds the Secrets, would import.
                 - {name: crawl-tmp, mountPath: /tmp}
@@ -173,7 +176,6 @@ spec:
                 # from a crawl that hit the limit can be somewhat larger.
                 - name: SEAL_COPY_CAP_BYTES
                   value: "12000000000"
-                - *podname
               resources:
                 requests: {cpu: 250m, memory: 256Mi, ephemeral-storage: 64Mi}
                 limits: {cpu: "1", memory: 1Gi, ephemeral-storage: 512Mi}
@@ -182,7 +184,7 @@ spec:
                 # Seal's stamp comes from a volume the crawl never mounts, so a hijacked crawl
                 # cannot point seal at an earlier run's directory.
                 - {name: stamp, mountPath: /stamp, readOnly: true}
-                - {name: crawl, mountPath: /crawl, readOnly: true, subPathExpr: $(POD_NAME)}
+                - {name: crawl, mountPath: /crawl, readOnly: true}
                 - {name: runs, mountPath: /runs}
                 - {name: tmp, mountPath: /tmp}
           volumes:
@@ -192,11 +194,10 @@ spec:
             - name: work
               emptyDir:
                 sizeLimit: 16Mi
-            # Crawl scratch on the data disk (pv.yaml), one subdirectory per pod. Seal copies the WACZ out;
-            # the weekly fixity job removes subdirectories older than a day.
+            # Crawl output for this run only; seal copies the WACZ out, the rest goes with the pod.
             - name: crawl
-              persistentVolumeClaim:
-                claimName: scratch
+              emptyDir:
+                sizeLimit: 50Gi
             - name: runs
               persistentVolumeClaim:
                 claimName: runs

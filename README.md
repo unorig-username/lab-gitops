@@ -47,9 +47,9 @@ Nothing listens on a public port. Cloudflare Tunnel (`platform/cloudflared`) car
 | `replay.coreyjones.dev` | sitewatch replay, its own origin (`sitewatch-app:8080`) |
 | `mcp.coreyjones.dev` | sitewatch MCP endpoint, its own Access application (`sitewatch-app:8080`) |
 
-The archive CronJob runs hourly at :17 and crawls only the captures that are due, one crawl per capture. Everything sitewatch keeps lives on the data disk under `/srv/data/sitewatch/` as hostPath volumes (Retain): `changedetection`, `runs` and `scratch`, the crawl's working space. Each archive pod sees only its own subdirectory of `scratch` (`subPathExpr`), and the crawl never mounts `runs`.
+The archive CronJob runs hourly at :17 and crawls only the captures that are due, one crawl per capture. Everything sitewatch keeps lives on the data disk under `/srv/data/sitewatch/` as hostPath volumes (Retain): `changedetection` and `runs`. The crawl's working space is a per-pod emptyDir (50Gi) whose ephemeral-storage limit bounds what a hijacked crawl can write; it goes with the pod, and the crawl never mounts `runs`. Both CronJobs stay suspended until the sitewatch release with per-site captures is tagged and pinned.
 
-The `fixity` CronJob runs weekly (Sunday 04:30 America/Chicago). It re-hashes every kept WACZ against the sha256 recorded when it was sealed, writes `runs/fixity.json`, emails through `apprise` on any missing or mismatched file and when the data disk passes 50% and 80% use, and removes `scratch` subdirectories older than a day. It holds no Secret other than the optional Apprise URL and may only reach HTTPS on the public internet.
+The `fixity` CronJob runs weekly (Sunday 04:30 America/Chicago). It re-hashes every kept WACZ against the sha256 recorded when it was sealed, writes `runs/fixity.json`, emails through `apprise` on any missing or mismatched file and when the data disk passes 50% and 80% use. It holds no Secret other than the optional Apprise URL and may only reach HTTPS on the public internet.
 
 "Archive now" lets `sitewatch-app` create Jobs from that CronJob. The ValidatingAdmissionPolicy `sitewatch-archive-job` (`apps-src/sitewatch/admission-policy.yaml`) only admits Jobs from that service account that are the CronJob's own Job: same containers, images, command, args, env, mounts and volumes (plan and seal may add `ARCHIVE_URLS` and `WAYBACK_FORCE`), labels and owner. Its expected values are generated from the CronJob: after any change to `archive-cronjob.yaml` run `uv run --with pyyaml scripts/sitewatch-admission-expected.py` (`--check` fails if stale), or "Archive now" is refused.
 
@@ -90,9 +90,7 @@ Files must not end in a newline that the app would read as part of the value (`p
 
 ### Going live
 
-1. On the node: `sudo install -d -o 10001 -g 10001 /srv/data/sitewatch/changedetection /srv/data/sitewatch/runs`
-   and `sudo install -d -o 10001 -g 10001 -m 2770 /srv/data/sitewatch/scratch`. The kubelet creates each pod's
-   scratch subdirectory as root with the parent's mode; setgid group 10001 is what lets the crawl write there.
+1. On the node: `sudo install -d -o 10001 -g 10001 /srv/data/sitewatch/changedetection /srv/data/sitewatch/runs`.
    Also load the crawl and browser AppArmor profiles: `for p in sitewatch-crawl sitewatch-browser; do sudo install -m 644 node/apparmor/$p /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/$p; done`.
 2. Create the tunnel (`cloudflared tunnel create sitewatch-lab`, `cloudflared tunnel route dns` for the four hostnames) and the Access applications.
 3. Create the namespaces first so the Secrets have somewhere to go: `kubectl apply -f platform/cloudflared/namespace.yaml -f apps-src/sitewatch/namespace.yaml`.
