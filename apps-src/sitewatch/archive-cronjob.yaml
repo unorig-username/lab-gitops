@@ -149,6 +149,10 @@ spec:
                   value: "7200"
                 - name: STAMP_FILE
                   value: /stamp/stamp
+                # Above the crawl's sizeLimit (10 GB): Browsertrix stops after crossing it, so a WACZ
+                # from a crawl that hit the limit can be somewhat larger.
+                - name: SEAL_COPY_CAP_BYTES
+                  value: "12000000000"
               resources:
                 requests: {cpu: 250m, memory: 256Mi, ephemeral-storage: 64Mi}
                 limits: {cpu: "1", memory: 1Gi, ephemeral-storage: 512Mi}

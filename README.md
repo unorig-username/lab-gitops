@@ -10,6 +10,7 @@ The repo is public and generic: it holds no secrets, addresses, or private hostn
 - `pending-apps/`: Applications whose Secrets do not exist yet. `root` does not read this folder; move a file to `apps/` to deploy it.
 - `platform/cloudflared/`: Cloudflare Tunnel, the only way in from the internet.
 - `apps-src/sitewatch/`: sitewatch and its changedetection.io instance.
+- `scripts/`: helpers run by hand (not applied by Argo).
 
 ## Bootstrap
 
@@ -48,7 +49,7 @@ Nothing listens on a public port. Cloudflare Tunnel (`platform/cloudflared`) car
 
 The archive CronJob runs daily at 06:10 America/Chicago. Data lives on hostPath volumes under `/srv/data/sitewatch/` (Retain).
 
-"Archive now" lets `sitewatch-app` create Jobs from that CronJob. The ValidatingAdmissionPolicy `sitewatch-archive-job` (`apps-src/sitewatch/admission-policy.yaml`) only admits Jobs from that service account that match the CronJob's pinned images, Secrets, labels and owner. Update its image list whenever the CronJob's image digests change, or "Archive now" is refused.
+"Archive now" lets `sitewatch-app` create Jobs from that CronJob. The ValidatingAdmissionPolicy `sitewatch-archive-job` (`apps-src/sitewatch/admission-policy.yaml`) only admits Jobs from that service account that are the CronJob's own Job: same containers, images, command, args, env, mounts and volumes (plan and seal may add `ARCHIVE_URLS` and `WAYBACK_FORCE`), labels and owner. Its expected values are generated from the CronJob: after any change to `archive-cronjob.yaml` run `uv run --with pyyaml scripts/sitewatch-admission-expected.py` (`--check` fails if stale), or "Archive now" is refused.
 
 ### Secrets
 
