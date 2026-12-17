@@ -40,8 +40,8 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: stamp
-              # ghcr.io/unorig-username/sitewatch:v0.3.1
-              image: ghcr.io/unorig-username/sitewatch@sha256:105130601d3c6cd58ddda19da85bff1e50dccb2e42cf00482f3bc40b1532820a
+              # ghcr.io/unorig-username/sitewatch:v0.4.0
+              image: ghcr.io/unorig-username/sitewatch@sha256:d93a1aa4b723d6a8f12c62ed4386a8ab6b0a4d34db3058e2f6b94227513486e3
               # Also kept in its own volume for seal, which does not mount /work.
               command: [sh, -c, "date -u +%Y%m%dT%H%M%SZ > /work/stamp && cp /work/stamp /stamp/stamp"]
               resources:
@@ -56,8 +56,8 @@ spec:
                 - {name: work, mountPath: /work}
                 - {name: stamp, mountPath: /stamp}
             - name: plan
-              # ghcr.io/unorig-username/sitewatch:v0.3.1
-              image: ghcr.io/unorig-username/sitewatch@sha256:105130601d3c6cd58ddda19da85bff1e50dccb2e42cf00482f3bc40b1532820a
+              # ghcr.io/unorig-username/sitewatch:v0.4.0
+              image: ghcr.io/unorig-username/sitewatch@sha256:d93a1aa4b723d6a8f12c62ed4386a8ab6b0a4d34db3058e2f6b94227513486e3
               args: [plan, --runs-dir, /runs]
               # Targets come from the app's cluster-only listener; the Job holds no changedetection key.
               env:
@@ -124,8 +124,8 @@ spec:
                 - {name: dshm, mountPath: /dev/shm}
           containers:
             - name: seal
-              # ghcr.io/unorig-username/sitewatch:v0.3.1
-              image: ghcr.io/unorig-username/sitewatch@sha256:105130601d3c6cd58ddda19da85bff1e50dccb2e42cf00482f3bc40b1532820a
+              # ghcr.io/unorig-username/sitewatch:v0.4.0
+              image: ghcr.io/unorig-username/sitewatch@sha256:d93a1aa4b723d6a8f12c62ed4386a8ab6b0a4d34db3058e2f6b94227513486e3
               args: [seal, --runs-dir, /runs]
               env:
                 - name: IA_ACCESS
