@@ -9,10 +9,6 @@ spec:
   # plan picks only the captures that are due, so most hours crawl little or nothing.
   schedule: "17 * * * *"
   timeZone: America/Chicago
-  # Paused until the sitewatch release with per-site captures is tagged: the pinned v0.4.0 has no per-capture
-  # plan or seal. Unpause in the same commit that bumps the image digests here, in fixity-cronjob.yaml and in
-  # the generated admission-policy.yaml.
-  suspend: true
   concurrencyPolicy: Forbid
   # A run missed by more than an hour (node down) is skipped, not started late.
   startingDeadlineSeconds: 3600
@@ -45,8 +41,8 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: stamp
-              # ghcr.io/unorig-username/sitewatch:v0.4.0
-              image: ghcr.io/unorig-username/sitewatch@sha256:d93a1aa4b723d6a8f12c62ed4386a8ab6b0a4d34db3058e2f6b94227513486e3
+              # ghcr.io/unorig-username/sitewatch:v0.5.0
+              image: ghcr.io/unorig-username/sitewatch@sha256:20f5e0f371fb452199c1728d6f0d6f8f00848ada79b3f0ab507a120b74d631d4
               # Also kept in its own volume for seal, which does not mount /work.
               command: [sh, -c, "date -u +%Y%m%dT%H%M%SZ > /work/stamp && cp /work/stamp /stamp/stamp"]
               resources:
@@ -61,8 +57,8 @@ spec:
                 - {name: work, mountPath: /work}
                 - {name: stamp, mountPath: /stamp}
             - name: plan
-              # ghcr.io/unorig-username/sitewatch:v0.4.0
-              image: ghcr.io/unorig-username/sitewatch@sha256:d93a1aa4b723d6a8f12c62ed4386a8ab6b0a4d34db3058e2f6b94227513486e3
+              # ghcr.io/unorig-username/sitewatch:v0.5.0
+              image: ghcr.io/unorig-username/sitewatch@sha256:20f5e0f371fb452199c1728d6f0d6f8f00848ada79b3f0ab507a120b74d631d4
               args: [plan, --runs-dir, /runs]
               # Targets come from the app's cluster-only listener; the Job holds no changedetection key.
               env:
@@ -138,8 +134,8 @@ spec:
                 - {name: dshm, mountPath: /dev/shm}
           containers:
             - name: seal
-              # ghcr.io/unorig-username/sitewatch:v0.4.0
-              image: ghcr.io/unorig-username/sitewatch@sha256:d93a1aa4b723d6a8f12c62ed4386a8ab6b0a4d34db3058e2f6b94227513486e3
+              # ghcr.io/unorig-username/sitewatch:v0.5.0
+              image: ghcr.io/unorig-username/sitewatch@sha256:20f5e0f371fb452199c1728d6f0d6f8f00848ada79b3f0ab507a120b74d631d4
               args: [seal, --runs-dir, /runs]
               env:
                 - name: IA_ACCESS
