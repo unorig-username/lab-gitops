@@ -8,6 +8,9 @@ metadata:
 spec:
   schedule: "10 6 * * *"
   timeZone: America/Chicago
+  # Paused 2026-12-17: R2 was emptied for a fresh start, and this version would upload every site as a new
+  # baseline. Unpause with the release that captures per site and uploads only changes.
+  suspend: true
   concurrencyPolicy: Forbid
   # A run missed by more than an hour (node down) is skipped, not started late.
   startingDeadlineSeconds: 3600
