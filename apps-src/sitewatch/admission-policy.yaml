@@ -28,15 +28,15 @@ spec:
         {
           "stamp": {"image": ["ghcr.io/unorig-username/sitewatch@sha256:d93a1aa4b723d6a8f12c62ed4386a8ab6b0a4d34db3058e2f6b94227513486e3"], "command": ["sh", "-c", "date -u +%Y%m%dT%H%M%SZ > /work/stamp && cp /work/stamp /stamp/stamp"], "args": [], "env": [], "mounts": ["work|/work|rw|", "stamp|/stamp|rw|"]},
           "plan": {"image": ["ghcr.io/unorig-username/sitewatch@sha256:d93a1aa4b723d6a8f12c62ed4386a8ab6b0a4d34db3058e2f6b94227513486e3"], "command": [], "args": ["plan", "--runs-dir", "/runs"], "env": ["TARGETS_URL=v:http://sitewatch-app-internal:8081/internal/targets", "INTERNAL_TOKEN=s:internal-token/token/req", "WORK_DIR=v:/work"], "mounts": ["work|/work|rw|", "runs|/runs|rw|", "tmp|/tmp|rw|"]},
-          "crawl": {"image": ["webrecorder/browsertrix-crawler@sha256:6e6e84ce2936624ed826194b41e7f9c09d29331eb41dd51f98ca6c0f6ca6e65d"], "command": ["sh", "-c", "set -eu\nSTAMP=$(cat /work/stamp)\ncase \"$STAMP\" in ''|*[!0-9TZ]*) echo \"bad stamp\" >&2; exit 1;; esac\nif [ -e \"/work/$STAMP/EMPTY\" ]; then echo \"nothing to crawl\"; exit 0; fi\nD=\"/crawl/$STAMP\"\nmkdir -p \"$D\"\nrc=0\ncrawl --config \"/work/$STAMP/crawl-config.yaml\" --collection \"$STAMP\" --cwd \"$D\" || rc=$?\necho \"$rc\" > \"$D/crawl.exit\"\nexit 0\n"], "args": [], "env": ["HOME=v:/tmp"], "mounts": ["work|/work|ro|", "crawl|/crawl|rw|", "crawl-tmp|/tmp|rw|", "dshm|/dev/shm|rw|"]},
-          "seal": {"image": ["ghcr.io/unorig-username/sitewatch@sha256:d93a1aa4b723d6a8f12c62ed4386a8ab6b0a4d34db3058e2f6b94227513486e3"], "command": [], "args": ["seal", "--runs-dir", "/runs"], "env": ["IA_ACCESS=s:ia-keys/ia_access/req", "IA_SECRET=s:ia-keys/ia_secret/req", "R2_ACCOUNT_ID=s:r2/r2_account_id/req", "R2_ACCESS_KEY=s:r2/r2_access_key/req", "R2_SECRET_KEY=s:r2/r2_secret_key/req", "HC_PING_URL=s:healthchecks/hc_ping_url/req", "APPRISE_URL=s:apprise/apprise_url/opt", "CRAWL_DIR=v:/crawl", "SEAL_DEADLINE_S=v:7200", "STAMP_FILE=v:/stamp/stamp", "SEAL_COPY_CAP_BYTES=v:12000000000"], "mounts": ["stamp|/stamp|ro|", "crawl|/crawl|ro|", "runs|/runs|rw|", "tmp|/tmp|rw|"]},
+          "crawl": {"image": ["webrecorder/browsertrix-crawler@sha256:6e6e84ce2936624ed826194b41e7f9c09d29331eb41dd51f98ca6c0f6ca6e65d"], "command": ["sh", "-c", "set -eu\nSTAMP=$(cat /work/stamp)\ncase \"$STAMP\" in ''|*[!0-9TZ]*) echo \"bad stamp\" >&2; exit 1;; esac\nif [ -e \"/work/$STAMP/EMPTY\" ]; then echo \"nothing to crawl\"; exit 0; fi\nfor C in \"/work/$STAMP/caps\"/*/; do\n  [ -d \"$C\" ] || continue\n  K=$(basename \"$C\")\n  if ! printf '%s' \"$K\" | grep -Eqx '[A-Za-z0-9-]{1,64}'; then echo \"bad capture key\" >&2; continue; fi\n  D=\"/crawl/$STAMP/$K\"\n  mkdir -p \"$D\"\n  rc=0\n  crawl --config \"${C}crawl-config.yaml\" --collection \"$K\" --cwd \"$D\" || rc=$?\n  echo \"$rc\" > \"$D/crawl.exit\"\ndone\nexit 0\n"], "args": [], "env": ["HOME=v:/tmp", "POD_NAME=f:metadata.name"], "mounts": ["work|/work|ro|", "crawl|/crawl|rw||expr:$(POD_NAME)", "crawl-tmp|/tmp|rw|", "dshm|/dev/shm|rw|"]},
+          "seal": {"image": ["ghcr.io/unorig-username/sitewatch@sha256:d93a1aa4b723d6a8f12c62ed4386a8ab6b0a4d34db3058e2f6b94227513486e3"], "command": [], "args": ["seal", "--runs-dir", "/runs"], "env": ["IA_ACCESS=s:ia-keys/ia_access/req", "IA_SECRET=s:ia-keys/ia_secret/req", "R2_ACCOUNT_ID=s:r2/r2_account_id/req", "R2_ACCESS_KEY=s:r2/r2_access_key/req", "R2_SECRET_KEY=s:r2/r2_secret_key/req", "HC_PING_URL=s:healthchecks/hc_ping_url/req", "APPRISE_URL=s:apprise/apprise_url/opt", "CRAWL_DIR=v:/crawl", "SEAL_DEADLINE_S=v:7200", "STAMP_FILE=v:/stamp/stamp", "SEAL_COPY_CAP_BYTES=v:12000000000", "POD_NAME=f:metadata.name"], "mounts": ["stamp|/stamp|ro|", "crawl|/crawl|ro||expr:$(POD_NAME)", "runs|/runs|rw|", "tmp|/tmp|rw|"]},
         }
     - name: resources
       expression: |-
         {
           "stamp": {"requests": {"cpu": "10m", "ephemeral-storage": "16Mi", "memory": "16Mi"}, "limits": {"cpu": "100m", "ephemeral-storage": "64Mi", "memory": "64Mi"}},
           "plan": {"requests": {"cpu": "50m", "ephemeral-storage": "64Mi", "memory": "128Mi"}, "limits": {"cpu": "500m", "ephemeral-storage": "512Mi", "memory": "256Mi"}},
-          "crawl": {"requests": {"cpu": "1", "ephemeral-storage": "12Gi", "memory": "2Gi"}, "limits": {"cpu": "2", "ephemeral-storage": "60Gi", "memory": "3Gi"}},
+          "crawl": {"requests": {"cpu": "1", "ephemeral-storage": "1Gi", "memory": "2Gi"}, "limits": {"cpu": "2", "ephemeral-storage": "4Gi", "memory": "3Gi"}},
           "seal": {"requests": {"cpu": "250m", "ephemeral-storage": "64Mi", "memory": "256Mi"}, "limits": {"cpu": "1", "ephemeral-storage": "512Mi", "memory": "1Gi"}},
         }
     - name: job
@@ -50,7 +50,7 @@ spec:
     - name: mainNames
       expression: '["seal"]'
     - name: volumes
-      expression: '["stamp|emptyDir||1Mi", "work|emptyDir||16Mi", "crawl|emptyDir||50Gi", "runs|pvc|runs", "tmp|emptyDir||256Mi", "crawl-tmp|emptyDir||2Gi", "dshm|emptyDir|Memory|1Gi"]'
+      expression: '["stamp|emptyDir||1Mi", "work|emptyDir||16Mi", "crawl|pvc|scratch", "runs|pvc|runs", "tmp|emptyDir||256Mi", "crawl-tmp|emptyDir||2Gi", "dshm|emptyDir|Memory|1Gi"]'
     # END generated
     - name: pod
       expression: object.spec.template.spec
@@ -78,6 +78,9 @@ spec:
             !has(e.valueFrom.resourceFieldRef) && !has(e.valueFrom.fileKeyRef)
             ? 's:' + e.valueFrom.secretKeyRef.name + '/' + e.valueFrom.secretKeyRef.key + '/' +
               (has(e.valueFrom.secretKeyRef.optional) && e.valueFrom.secretKeyRef.optional ? 'opt' : 'req')
+            : has(e.valueFrom.fieldRef) && !has(e.valueFrom.secretKeyRef) && !has(e.valueFrom.configMapKeyRef) &&
+              !has(e.valueFrom.resourceFieldRef) && !has(e.valueFrom.fileKeyRef)
+            ? 'f:' + e.valueFrom.fieldRef.fieldPath
             : 'other')
         ) == variables.expected[c.name].env)
       message: env must equal the archive CronJob's (plus ARCHIVE_URLS and WAYBACK_FORCE on plan and seal)
@@ -99,16 +102,17 @@ spec:
     - expression: >-
         variables.containers.all(c, (has(c.volumeMounts) ? c.volumeMounts : []).map(m,
           m.name + '|' + m.mountPath + '|' + (has(m.readOnly) && m.readOnly ? 'ro' : 'rw') + '|' +
-          (has(m.subPath) ? m.subPath : '') + (has(m.subPathExpr) ? '|expr' : '')
-        ) == variables.expected[c.name].mounts)
-      message: volume mounts must equal the archive CronJob's
+          (has(m.subPath) ? m.subPath : '') + (has(m.subPathExpr) ? '|expr:' + m.subPathExpr : '')
+        ) == variables.expected[c.name].mounts &&
+          (has(c.volumeMounts) ? c.volumeMounts : []).all(m, !has(m.subPath) || !m.subPath.contains('|')))
+      message: volume mounts must equal the archive CronJob's (no | in subPath, so it cannot pose as subPathExpr)
     - expression: >-
         (has(variables.pod.volumes) ? variables.pod.volumes : []).map(v, v.name + '|' +
           (has(v.emptyDir) ? 'emptyDir|' + (has(v.emptyDir.medium) ? v.emptyDir.medium : '') + '|' +
              (has(v.emptyDir.sizeLimit) ? string(v.emptyDir.sizeLimit) : '')
            : has(v.persistentVolumeClaim) ? 'pvc|' + v.persistentVolumeClaim.claimName : 'other')
         ) == variables.volumes
-      message: volumes must equal the archive CronJob's (emptyDir and the runs claim only)
+      message: volumes must equal the archive CronJob's (emptyDir and the runs and scratch claims only)
     - expression: >-
         variables.containers.all(c, !has(c.envFrom) && !has(c.workingDir) && !has(c.lifecycle) &&
           !has(c.livenessProbe) && !has(c.readinessProbe) && !has(c.startupProbe))

@@ -1,0 +1,70 @@
+# Weekly long-term storage check: re-hash every kept WACZ against its recorded sha256, write
+# /runs/fixity.json, email on missing or mismatched files and when the volume passes 50% / 80%,
+# and remove crawl scratch older than a day (runs that died).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fixity
+  namespace: sitewatch
+spec:
+  schedule: "30 4 * * 0"
+  timeZone: America/Chicago
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fixity
+    spec:
+      backoffLimit: 0
+      # Re-hashing the whole archive is disk-bound; six hours leaves room for a few TB.
+      activeDeadlineSeconds: 21600
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: fixity
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: fixity
+              # ghcr.io/unorig-username/sitewatch:v0.4.0
+              image: ghcr.io/unorig-username/sitewatch@sha256:d93a1aa4b723d6a8f12c62ed4386a8ab6b0a4d34db3058e2f6b94227513486e3
+              args: [fixity, --runs-dir, /runs, --scratch-dir, /scratch]
+              env:
+                # Optional until the Apprise URL exists; without it fixity.json is still written.
+                - name: APPRISE_URL
+                  valueFrom:
+                    secretKeyRef: {name: apprise, key: apprise_url, optional: true}
+              resources:
+                requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 16Mi}
+                limits: {cpu: 500m, memory: 512Mi, ephemeral-storage: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - {name: runs, mountPath: /runs}
+                - {name: scratch, mountPath: /scratch}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: runs
+              persistentVolumeClaim:
+                claimName: runs
+            - name: scratch
+              persistentVolumeClaim:
+                claimName: scratch
+            - name: tmp
+              emptyDir:
+                sizeLimit: 128Mi

@@ -38,17 +38,21 @@ def env_sig(e: dict) -> str:
     if e.get("value"):
         out += "v:" + e["value"]
     if "valueFrom" in e:
-        r = e["valueFrom"].get("secretKeyRef")
-        if r is None or len(e["valueFrom"]) != 1:
+        src = e["valueFrom"]
+        if len(src) != 1:
             sys.exit(f"unsupported env source in CronJob: {e}")
-        out += f"s:{r['name']}/{r['key']}/{'opt' if r.get('optional') else 'req'}"
+        if r := src.get("secretKeyRef"):
+            out += f"s:{r['name']}/{r['key']}/{'opt' if r.get('optional') else 'req'}"
+        elif (f := src.get("fieldRef")) and set(f) == {"fieldPath"}:
+            out += f"f:{f['fieldPath']}"
+        else:
+            sys.exit(f"unsupported env source in CronJob: {e}")
     return out
 
 
 def mount_sig(m: dict) -> str:
-    if "subPathExpr" in m:
-        sys.exit(f"volumeMount {m['name']}: subPathExpr is not supported by the admission policy")
-    return f"{m['name']}|{m['mountPath']}|{'ro' if m.get('readOnly') else 'rw'}|{m.get('subPath', '')}"
+    out = f"{m['name']}|{m['mountPath']}|{'ro' if m.get('readOnly') else 'rw'}|{m.get('subPath', '')}"
+    return out + (f"|expr:{m['subPathExpr']}" if "subPathExpr" in m else "")
 
 
 def vol_sig(v: dict) -> str:

@@ -179,3 +179,26 @@ spec:
               app.kubernetes.io/name: sitewatch-app
       ports:
         - {protocol: TCP, port: 8081}
+---
+# The fixity job only sends its email (Apprise over HTTPS); DNS comes from the dns policy above.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fixity
+  namespace: sitewatch
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: fixity
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+                     192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4]
+        - ipBlock:
+            cidr: ::/0
+            except: [fc00::/7, fe80::/10]
+      ports:
+        - {protocol: TCP, port: 443}

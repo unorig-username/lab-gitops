@@ -1,4 +1,4 @@
-# Daily archive run: stamp -> plan -> crawl -> seal. The app's "Archive now" copies this template
+# Hourly archive run: stamp -> plan -> crawl -> seal. The app's "Archive now" copies this template
 # and sets env on the `plan` init container and the `seal` container, so keep those names.
 apiVersion: batch/v1
 kind: CronJob
@@ -6,11 +6,9 @@ metadata:
   name: archive
   namespace: sitewatch
 spec:
-  schedule: "10 6 * * *"
+  # plan picks only the captures that are due, so most hours crawl little or nothing.
+  schedule: "17 * * * *"
   timeZone: America/Chicago
-  # Paused 2026-12-17: R2 was emptied for a fresh start, and this version would upload every site as a new
-  # baseline. Unpause with the release that captures per site and uploads only changes.
-  suspend: true
   concurrencyPolicy: Forbid
   # A run missed by more than an hour (node down) is skipped, not started late.
   startingDeadlineSeconds: 3600
@@ -22,7 +20,7 @@ spec:
         app.kubernetes.io/name: archive
     spec:
       backoffLimit: 0
-      # 14400 = crawl timeLimit 5400 (plan's crawl config) + seal SEAL_DEADLINE_S 7200 + 1800 margin
+      # 14400 = crawl time 5400 (plan's RUN_BUDGET, the sum of per-capture timeLimits) + seal SEAL_DEADLINE_S 7200 + 1800 margin
       # (stamp, plan, image pulls, hashing, OTS, R2 uploads). Change all three together.
       activeDeadlineSeconds: 14400
       ttlSecondsAfterFinished: 604800
@@ -83,7 +81,8 @@ spec:
               # webrecorder/browsertrix-crawler:1.15.6
               image: webrecorder/browsertrix-crawler@sha256:6e6e84ce2936624ed826194b41e7f9c09d29331eb41dd51f98ca6c0f6ca6e65d
               # `command` replaces the image entrypoint, which would try to add a user and gosu to it
-              # (needs root). A failed crawl is recorded in crawl.exit and left for seal to report.
+              # (needs root). One crawl per planned capture (caps/<key>/), collection = key. A failed crawl
+              # is recorded in its crawl.exit and left for seal to report; the next capture still runs.
               # The crawl loads hostile pages: it reads its plan from /work and writes only to /crawl.
               # It never sees /runs (earlier runs' evidence); seal copies the WACZ out of /crawl.
               command:
@@ -94,20 +93,28 @@ spec:
                   STAMP=$(cat /work/stamp)
                   case "$STAMP" in ''|*[!0-9TZ]*) echo "bad stamp" >&2; exit 1;; esac
                   if [ -e "/work/$STAMP/EMPTY" ]; then echo "nothing to crawl"; exit 0; fi
-                  D="/crawl/$STAMP"
-                  mkdir -p "$D"
-                  rc=0
-                  crawl --config "/work/$STAMP/crawl-config.yaml" --collection "$STAMP" --cwd "$D" || rc=$?
-                  echo "$rc" > "$D/crawl.exit"
+                  for C in "/work/$STAMP/caps"/*/; do
+                    [ -d "$C" ] || continue
+                    K=$(basename "$C")
+                    if ! printf '%s' "$K" | grep -Eqx '[A-Za-z0-9-]{1,64}'; then echo "bad capture key" >&2; continue; fi
+                    D="/crawl/$STAMP/$K"
+                    mkdir -p "$D"
+                    rc=0
+                    crawl --config "${C}crawl-config.yaml" --collection "$K" --cwd "$D" || rc=$?
+                    echo "$rc" > "$D/crawl.exit"
+                  done
                   exit 0
               env:
                 - name: HOME
                   value: /tmp
+                - &podname
+                  name: POD_NAME
+                  valueFrom:
+                    fieldRef: {fieldPath: metadata.name}
               resources:
-                # The pod's ephemeral limit is the largest of these; it must cover /crawl (50Gi), its /tmp
-                # and /dev/shm. Browsertrix stops at sizeLimit 10 GB, so the request stays well below.
-                requests: {cpu: "1", memory: 2Gi, ephemeral-storage: 12Gi}
-                limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 60Gi}
+                # /crawl is on the data disk now; ephemeral storage only covers its /tmp (2Gi).
+                requests: {cpu: "1", memory: 2Gi, ephemeral-storage: 1Gi}
+                limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 4Gi}
               # Own AppArmor profile (node/apparmor/sitewatch-crawl): containerd's default one stops the
               # crawler from signalling its own redis-server and Xvfb on this host, so every crawl exited 1.
               securityContext:
@@ -120,7 +127,8 @@ spec:
                   localhostProfile: sitewatch-crawl
               volumeMounts:
                 - {name: work, mountPath: /work, readOnly: true}
-                - {name: crawl, mountPath: /crawl}
+                # This pod's own directory on the scratch volume; other runs' scratch stays out of sight.
+                - {name: crawl, mountPath: /crawl, subPathExpr: $(POD_NAME)}
                 # Own /tmp (HOME): a shared one would let a hijacked browser plant Python user-site
                 # files that seal, which holds the Secrets, would import.
                 - {name: crawl-tmp, mountPath: /tmp}
@@ -165,6 +173,7 @@ spec:
                 # from a crawl that hit the limit can be somewhat larger.
                 - name: SEAL_COPY_CAP_BYTES
                   value: "12000000000"
+                - *podname
               resources:
                 requests: {cpu: 250m, memory: 256Mi, ephemeral-storage: 64Mi}
                 limits: {cpu: "1", memory: 1Gi, ephemeral-storage: 512Mi}
@@ -173,7 +182,7 @@ spec:
                 # Seal's stamp comes from a volume the crawl never mounts, so a hijacked crawl
                 # cannot point seal at an earlier run's directory.
                 - {name: stamp, mountPath: /stamp, readOnly: true}
-                - {name: crawl, mountPath: /crawl, readOnly: true}
+                - {name: crawl, mountPath: /crawl, readOnly: true, subPathExpr: $(POD_NAME)}
                 - {name: runs, mountPath: /runs}
                 - {name: tmp, mountPath: /tmp}
           volumes:
@@ -183,10 +192,11 @@ spec:
             - name: work
               emptyDir:
                 sizeLimit: 16Mi
-            # Crawl output for this run only; seal copies the WACZ out, the rest goes with the pod.
+            # Crawl scratch on the data disk (pv.yaml), one subdirectory per pod. Seal copies the WACZ out;
+            # the weekly fixity job removes subdirectories older than a day.
             - name: crawl
-              emptyDir:
-                sizeLimit: 50Gi
+              persistentVolumeClaim:
+                claimName: scratch
             - name: runs
               persistentVolumeClaim:
                 claimName: runs

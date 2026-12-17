@@ -61,3 +61,41 @@ spec:
   resources:
     requests:
       storage: 2Ti
+---
+# Crawl scratch on the data disk, not the system disk. Each archive pod mounts only its own subdirectory
+# (subPathExpr); the fixity job mounts the whole volume to sweep what dead runs left. The node pin is the
+# server label k3s sets, so the claim never binds where /srv/data does not exist.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sitewatch-scratch
+spec:
+  capacity:
+    storage: 500Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: sitewatch
+    name: scratch
+  hostPath:
+    path: /srv/data/sitewatch/scratch
+    type: Directory
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: node-role.kubernetes.io/control-plane, operator: In, values: ["true"]}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: scratch
+  namespace: sitewatch
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: sitewatch-scratch
+  resources:
+    requests:
+      storage: 500Gi
