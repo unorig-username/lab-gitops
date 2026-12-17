@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cloudflared
+  namespace: cloudflared
+data:
+  config.yaml: |
+    tunnel: sitewatch-lab
+    credentials-file: /etc/cloudflared/creds/credentials.json
+    ingress:
+      - hostname: watch.coreyjones.dev
+        service: http://changedetection.sitewatch.svc:5000
+      - hostname: archive.coreyjones.dev
+        path: ^/notify
+        service: http_status:404
+      - hostname: archive.coreyjones.dev
+        service: http://sitewatch-app.sitewatch.svc:8080
+      - hostname: mcp.coreyjones.dev
+        service: http://sitewatch-app.sitewatch.svc:8080
+      - hostname: replay.coreyjones.dev
+        service: http://sitewatch-app.sitewatch.svc:8080
+      - service: http_status:404
