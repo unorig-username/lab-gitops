@@ -62,9 +62,9 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          # ghcr.io/unorig-username/sitewatch:v0.1.1
-          image: ghcr.io/unorig-username/sitewatch@sha256:b8360fbf40e25475df86f63e05c249799877754f650a403ef55dcc55ee3c5fa1
-          args: [serve, --host, 0.0.0.0, --port, "8080"]
+          # ghcr.io/unorig-username/sitewatch:v0.2.0
+          image: ghcr.io/unorig-username/sitewatch@sha256:c75dd6cfc59eef601e082954a82d8ccdf73b4e727f39682fd03bc8a28fb8b395
+          args: [serve, --host, 0.0.0.0, --port, "8080", --internal-port, "8081"]
           env:
             - name: REQUIRE_ACCESS_JWT
               value: "1"
@@ -93,9 +93,15 @@ spec:
             - name: FORM_SECRET
               valueFrom:
                 secretKeyRef: {name: form-secret, key: form_secret}
+            # Shared with the archive Job's plan step, for GET /internal/targets on 8081.
+            - name: INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef: {name: internal-token, key: token}
           ports:
             - name: http
               containerPort: 8080
+            - name: internal
+              containerPort: 8081
           readinessProbe:
             httpGet:
               path: /healthz
@@ -146,3 +152,17 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+---
+# Cluster-only: the archive Job's plan step reads targets here. Not routed by the tunnel.
+apiVersion: v1
+kind: Service
+metadata:
+  name: sitewatch-app-internal
+  namespace: sitewatch
+spec:
+  selector:
+    app.kubernetes.io/name: sitewatch-app
+  ports:
+    - name: internal
+      port: 8081
+      targetPort: internal

@@ -35,8 +35,8 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: stamp
-              # ghcr.io/unorig-username/sitewatch:v0.1.1
-              image: ghcr.io/unorig-username/sitewatch@sha256:b8360fbf40e25475df86f63e05c249799877754f650a403ef55dcc55ee3c5fa1
+              # ghcr.io/unorig-username/sitewatch:v0.2.0
+              image: ghcr.io/unorig-username/sitewatch@sha256:c75dd6cfc59eef601e082954a82d8ccdf73b4e727f39682fd03bc8a28fb8b395
               command: [sh, -c, "date -u +%Y%m%dT%H%M%SZ > /work/stamp"]
               resources:
                 requests: {cpu: 10m, memory: 16Mi}
@@ -49,15 +49,18 @@ spec:
               volumeMounts:
                 - {name: work, mountPath: /work}
             - name: plan
-              # ghcr.io/unorig-username/sitewatch:v0.1.1
-              image: ghcr.io/unorig-username/sitewatch@sha256:b8360fbf40e25475df86f63e05c249799877754f650a403ef55dcc55ee3c5fa1
+              # ghcr.io/unorig-username/sitewatch:v0.2.0
+              image: ghcr.io/unorig-username/sitewatch@sha256:c75dd6cfc59eef601e082954a82d8ccdf73b4e727f39682fd03bc8a28fb8b395
               args: [plan, --runs-dir, /runs]
+              # Targets come from the app's cluster-only listener; the Job holds no changedetection key.
               env:
-                - name: CD_URL
-                  value: http://changedetection:5000
-                - name: CD_API_KEY
+                - name: TARGETS_URL
+                  value: http://sitewatch-app-internal:8081/internal/targets
+                - name: INTERNAL_TOKEN
                   valueFrom:
-                    secretKeyRef: {name: cd-api-key, key: cd_api_key}
+                    secretKeyRef: {name: internal-token, key: token}
+                - name: WORK_DIR
+                  value: /work
               resources:
                 requests: {cpu: 50m, memory: 128Mi}
                 limits: {cpu: 500m, memory: 256Mi}
@@ -71,6 +74,8 @@ spec:
               image: webrecorder/browsertrix-crawler@sha256:6e6e84ce2936624ed826194b41e7f9c09d29331eb41dd51f98ca6c0f6ca6e65d
               # `command` replaces the image entrypoint, which would try to add a user and gosu to it
               # (needs root). A failed crawl is recorded in crawl.exit and left for seal to report.
+              # The crawl loads hostile pages: it reads its plan from /work and writes only to /crawl.
+              # It never sees /runs (earlier runs' evidence); seal copies the WACZ out of /crawl.
               command:
                 - sh
                 - -c
@@ -78,10 +83,11 @@ spec:
                   set -eu
                   STAMP=$(cat /work/stamp)
                   case "$STAMP" in ''|*[!0-9TZ]*) echo "bad stamp" >&2; exit 1;; esac
-                  D="/runs/$STAMP"
-                  if [ -e "$D/EMPTY" ]; then echo "nothing to crawl"; exit 0; fi
+                  if [ -e "/work/$STAMP/EMPTY" ]; then echo "nothing to crawl"; exit 0; fi
+                  D="/crawl/$STAMP"
+                  mkdir -p "$D"
                   rc=0
-                  crawl --config "$D/crawl-config.yaml" --collection "$STAMP" --cwd "$D" || rc=$?
+                  crawl --config "/work/$STAMP/crawl-config.yaml" --collection "$STAMP" --cwd "$D" || rc=$?
                   echo "$rc" > "$D/crawl.exit"
                   exit 0
               env:
@@ -93,15 +99,15 @@ spec:
               securityContext: *restricted
               volumeMounts:
                 - {name: work, mountPath: /work, readOnly: true}
-                - {name: runs, mountPath: /runs}
+                - {name: crawl, mountPath: /crawl}
                 # Own /tmp (HOME): a shared one would let a hijacked browser plant Python user-site
                 # files that seal, which holds the Secrets, would import.
                 - {name: crawl-tmp, mountPath: /tmp}
                 - {name: dshm, mountPath: /dev/shm}
           containers:
             - name: seal
-              # ghcr.io/unorig-username/sitewatch:v0.1.1
-              image: ghcr.io/unorig-username/sitewatch@sha256:b8360fbf40e25475df86f63e05c249799877754f650a403ef55dcc55ee3c5fa1
+              # ghcr.io/unorig-username/sitewatch:v0.2.0
+              image: ghcr.io/unorig-username/sitewatch@sha256:c75dd6cfc59eef601e082954a82d8ccdf73b4e727f39682fd03bc8a28fb8b395
               args: [seal, --runs-dir, /runs]
               env:
                 - name: IA_ACCESS
@@ -126,18 +132,26 @@ spec:
                 - name: APPRISE_URL
                   valueFrom:
                     secretKeyRef: {name: apprise, key: apprise_url, optional: true}
+                # Copies only the WACZ and page list from the crawl's scratch space into /runs.
+                - name: CRAWL_DIR
+                  value: /crawl
               resources:
                 requests: {cpu: 250m, memory: 256Mi}
                 limits: {cpu: "1", memory: 1Gi}
               securityContext: *restricted
               volumeMounts:
                 - {name: work, mountPath: /work, readOnly: true}
+                - {name: crawl, mountPath: /crawl, readOnly: true}
                 - {name: runs, mountPath: /runs}
                 - {name: tmp, mountPath: /tmp}
           volumes:
             - name: work
               emptyDir:
-                sizeLimit: 1Mi
+                sizeLimit: 16Mi
+            # Crawl output for this run only; seal copies the WACZ out, the rest goes with the pod.
+            - name: crawl
+              emptyDir:
+                sizeLimit: 50Gi
             - name: runs
               persistentVolumeClaim:
                 claimName: runs

@@ -58,6 +58,7 @@ Not in git. Each is created from files with `--from-file`; the key names below a
 | `sitewatch` | `cf-access` | `team_domain`, `aud`, `mcp_aud` |
 | `sitewatch` | `form-secret` | `form_secret` |
 | `sitewatch` | `cd-api-key` | `cd_api_key` |
+| `sitewatch` | `internal-token` | `token` (at least 32 characters; app and archive Job) |
 | `sitewatch` | `ia-keys` | `ia_access`, `ia_secret` |
 | `sitewatch` | `r2` | `r2_account_id`, `r2_access_key`, `r2_secret_key` |
 | `sitewatch` | `healthchecks` | `hc_ping_url` |
@@ -71,6 +72,8 @@ kubectl -n sitewatch create secret generic cf-access \
 openssl rand -hex 32 > $S/form_secret
 kubectl -n sitewatch create secret generic form-secret --from-file=form_secret=$S/form_secret
 kubectl -n sitewatch create secret generic cd-api-key --from-file=cd_api_key=$S/cd_api_key
+openssl rand -hex 32 > $S/internal_token
+kubectl -n sitewatch create secret generic internal-token --from-file=token=$S/internal_token
 kubectl -n sitewatch create secret generic ia-keys --from-file=ia_access=$S/ia_access --from-file=ia_secret=$S/ia_secret
 kubectl -n sitewatch create secret generic r2 --from-file=r2_account_id=$S/r2_account_id \
   --from-file=r2_access_key=$S/r2_access_key --from-file=r2_secret_key=$S/r2_secret_key

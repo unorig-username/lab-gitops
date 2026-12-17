@@ -1,5 +1,6 @@
 # hostPath volumes on the data disk, bound by name (no provisioner). The operator creates the
 # directories owned by uid 10001 before the first sync. Retain: deleting the app keeps the data.
+# Single-node cluster, so no nodeAffinity: the path only exists on that node.
 apiVersion: v1
 kind: PersistentVolume
 metadata:
@@ -16,13 +17,6 @@ spec:
   hostPath:
     path: /srv/data/sitewatch/changedetection
     type: Directory
-  nodeAffinity:
-    required:
-      nodeSelectorTerms:
-        - matchExpressions:
-            - key: kubernetes.io/hostname
-              operator: In
-              values: [mil-user-challenge]
 ---
 # ReadWriteOnce still lets several pods on the one node share it (app read-only, archive Job read-write).
 apiVersion: v1
@@ -41,13 +35,6 @@ spec:
   hostPath:
     path: /srv/data/sitewatch/runs
     type: Directory
-  nodeAffinity:
-    required:
-      nodeSelectorTerms:
-        - matchExpressions:
-            - key: kubernetes.io/hostname
-              operator: In
-              values: [mil-user-challenge]
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
