@@ -30,6 +30,13 @@ spec:
               value: /tmp
             - name: LOG_LEVEL
               value: INFO
+            # Each Chrome needs roughly 300-500 MiB; changedetection runs 3 fetch workers.
+            - name: MAX_CONCURRENT_CHROME_PROCESSES
+              value: "4"
+            - name: SCREEN_WIDTH
+              value: "1280"
+            - name: SCREEN_HEIGHT
+              value: "1024"
           ports:
             - name: ws
               containerPort: 3000
@@ -44,12 +51,12 @@ spec:
             periodSeconds: 20
           resources:
             requests:
-              cpu: 250m
-              memory: 512Mi
+              cpu: 500m
+              memory: 1536Mi
               ephemeral-storage: 256Mi
             limits:
-              cpu: 1500m
-              memory: 1Gi
+              cpu: "3"
+              memory: 3Gi
               ephemeral-storage: 2Gi
           securityContext:
             allowPrivilegeEscalation: false

@@ -37,6 +37,9 @@ spec:
             # the egress NetworkPolicy on the browser pod is what blocks those.
             - name: ALLOW_IANA_RESTRICTED_ADDRESSES
               value: "false"
+            # Parallel checks; each browser check holds one Chrome in the browser pod.
+            - name: FETCH_WORKERS
+              value: "3"
             - name: LOGGER_LEVEL
               value: INFO
             - name: HOME
