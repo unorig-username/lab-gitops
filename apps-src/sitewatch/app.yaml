@@ -63,8 +63,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          # ghcr.io/unorig-username/sitewatch:v0.3.0
-          image: ghcr.io/unorig-username/sitewatch@sha256:61d969911fa8e1b8b92e82dd0450c8c483ca57f324bc76daebd80f5d7699b523
+          # ghcr.io/unorig-username/sitewatch:v0.3.1
+          image: ghcr.io/unorig-username/sitewatch@sha256:105130601d3c6cd58ddda19da85bff1e50dccb2e42cf00482f3bc40b1532820a
           args: [serve, --host, 0.0.0.0, --port, "8080", --internal-port, "8081"]
           env:
             - name: REQUIRE_ACCESS_JWT
