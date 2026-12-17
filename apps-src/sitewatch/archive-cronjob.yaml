@@ -1,0 +1,153 @@
+# Daily archive run: stamp -> plan -> crawl -> seal. The app's "Archive now" copies this template
+# and sets env on the `plan` init container and the `seal` container, so keep those names.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: archive
+  namespace: sitewatch
+spec:
+  schedule: "10 6 * * *"
+  timeZone: America/Chicago
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: archive
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 14400
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: archive
+        spec:
+          restartPolicy: Never
+          # No container here talks to the Kubernetes API; the crawler gets no token and no Secrets.
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: stamp
+              # ghcr.io/unorig-username/sitewatch:v0.1.1
+              image: ghcr.io/unorig-username/sitewatch@sha256:b8360fbf40e25475df86f63e05c249799877754f650a403ef55dcc55ee3c5fa1
+              command: [sh, -c, "date -u +%Y%m%dT%H%M%SZ > /work/stamp"]
+              resources:
+                requests: {cpu: 10m, memory: 16Mi}
+                limits: {cpu: 100m, memory: 64Mi}
+              securityContext: &restricted
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - {name: work, mountPath: /work}
+            - name: plan
+              # ghcr.io/unorig-username/sitewatch:v0.1.1
+              image: ghcr.io/unorig-username/sitewatch@sha256:b8360fbf40e25475df86f63e05c249799877754f650a403ef55dcc55ee3c5fa1
+              args: [plan, --runs-dir, /runs]
+              env:
+                - name: CD_URL
+                  value: http://changedetection:5000
+                - name: CD_API_KEY
+                  valueFrom:
+                    secretKeyRef: {name: cd-api-key, key: cd_api_key}
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              securityContext: *restricted
+              volumeMounts:
+                - {name: work, mountPath: /work}
+                - {name: runs, mountPath: /runs}
+                - {name: tmp, mountPath: /tmp}
+            - name: crawl
+              # webrecorder/browsertrix-crawler:1.15.6
+              image: webrecorder/browsertrix-crawler@sha256:6e6e84ce2936624ed826194b41e7f9c09d29331eb41dd51f98ca6c0f6ca6e65d
+              # `command` replaces the image entrypoint, which would try to add a user and gosu to it
+              # (needs root). A failed crawl is recorded in crawl.exit and left for seal to report.
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  STAMP=$(cat /work/stamp)
+                  case "$STAMP" in ''|*[!0-9TZ]*) echo "bad stamp" >&2; exit 1;; esac
+                  D="/runs/$STAMP"
+                  if [ -e "$D/EMPTY" ]; then echo "nothing to crawl"; exit 0; fi
+                  rc=0
+                  crawl --config "$D/crawl-config.yaml" --collection "$STAMP" --cwd "$D" || rc=$?
+                  echo "$rc" > "$D/crawl.exit"
+                  exit 0
+              env:
+                - name: HOME
+                  value: /tmp
+              resources:
+                requests: {cpu: "1", memory: 2Gi}
+                limits: {cpu: "2", memory: 3Gi}
+              securityContext: *restricted
+              volumeMounts:
+                - {name: work, mountPath: /work, readOnly: true}
+                - {name: runs, mountPath: /runs}
+                # Own /tmp (HOME): a shared one would let a hijacked browser plant Python user-site
+                # files that seal, which holds the Secrets, would import.
+                - {name: crawl-tmp, mountPath: /tmp}
+                - {name: dshm, mountPath: /dev/shm}
+          containers:
+            - name: seal
+              # ghcr.io/unorig-username/sitewatch:v0.1.1
+              image: ghcr.io/unorig-username/sitewatch@sha256:b8360fbf40e25475df86f63e05c249799877754f650a403ef55dcc55ee3c5fa1
+              args: [seal, --runs-dir, /runs]
+              env:
+                - name: IA_ACCESS
+                  valueFrom:
+                    secretKeyRef: {name: ia-keys, key: ia_access}
+                - name: IA_SECRET
+                  valueFrom:
+                    secretKeyRef: {name: ia-keys, key: ia_secret}
+                - name: R2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef: {name: r2, key: r2_account_id}
+                - name: R2_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef: {name: r2, key: r2_access_key}
+                - name: R2_SECRET_KEY
+                  valueFrom:
+                    secretKeyRef: {name: r2, key: r2_secret_key}
+                - name: HC_PING_URL
+                  valueFrom:
+                    secretKeyRef: {name: healthchecks, key: hc_ping_url}
+                # Optional until the Apprise URL exists; seal skips the email without it.
+                - name: APPRISE_URL
+                  valueFrom:
+                    secretKeyRef: {name: apprise, key: apprise_url, optional: true}
+              resources:
+                requests: {cpu: 250m, memory: 256Mi}
+                limits: {cpu: "1", memory: 1Gi}
+              securityContext: *restricted
+              volumeMounts:
+                - {name: work, mountPath: /work, readOnly: true}
+                - {name: runs, mountPath: /runs}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: work
+              emptyDir:
+                sizeLimit: 1Mi
+            - name: runs
+              persistentVolumeClaim:
+                claimName: runs
+            - name: tmp
+              emptyDir:
+                sizeLimit: 256Mi
+            - name: crawl-tmp
+              emptyDir:
+                sizeLimit: 2Gi
+            - name: dshm
+              emptyDir:
+                medium: Memory
+                sizeLimit: 1Gi

@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: changedetection
+  namespace: sitewatch
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: changedetection
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: changedetection
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: changedetection
+          # ghcr.io/dgtlmoon/changedetection.io:0.71.3
+          image: ghcr.io/dgtlmoon/changedetection.io@sha256:0f930879aec40b9b9d1d39b07136962393972c434f6b10b9e25046103c522480
+          env:
+            - name: PLAYWRIGHT_DRIVER_URL
+              value: ws://browser:3000
+            - name: BASE_URL
+              value: https://watch.coreyjones.dev
+            # Refuses watch URLs and requests-fetcher redirects that resolve to private/reserved
+            # addresses (0.71.3 default, set explicitly). Browser fetches redirect inside Chrome, so
+            # the egress NetworkPolicy on the browser pod is what blocks those.
+            - name: ALLOW_IANA_RESTRICTED_ADDRESSES
+              value: "false"
+            - name: LOGGER_LEVEL
+              value: INFO
+            - name: HOME
+              value: /tmp
+          ports:
+            - name: http
+              containerPort: 5000
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: datastore
+              mountPath: /datastore
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: datastore
+          persistentVolumeClaim:
+            claimName: changedetection-datastore
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: changedetection
+  namespace: sitewatch
+spec:
+  selector:
+    app.kubernetes.io/name: changedetection
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http

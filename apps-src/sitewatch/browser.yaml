@@ -1,0 +1,81 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: browser
+  namespace: sitewatch
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: browser
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: browser
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: browser
+          # dgtlmoon/sockpuppetbrowser:0.0.5
+          image: dgtlmoon/sockpuppetbrowser@sha256:71fed9b1de8de865a8f30c61e6d8d129de183bf34f8cc545dc7ae499198ec935
+          env:
+            - name: HOME
+              value: /tmp
+            - name: LOG_LEVEL
+              value: INFO
+          ports:
+            - name: ws
+              containerPort: 3000
+          readinessProbe:
+            tcpSocket:
+              port: ws
+            periodSeconds: 15
+          livenessProbe:
+            tcpSocket:
+              port: ws
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1500m
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: browser
+  namespace: sitewatch
+spec:
+  selector:
+    app.kubernetes.io/name: browser
+  ports:
+    - name: ws
+      port: 3000
+      targetPort: ws

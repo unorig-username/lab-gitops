@@ -1,0 +1,173 @@
+# Default deny both ways; each policy below opens only what its pods need.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: sitewatch
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# DNS for every pod in the namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns
+  namespace: sitewatch
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+# Pods that fetch arbitrary sites reach the public internet only: no private, CGNAT (tailnet),
+# link-local (metadata) or loopback ranges, which also covers the pod and service CIDRs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: public-internet-egress
+  namespace: sitewatch
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [changedetection, browser, archive]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+        - ipBlock:
+            cidr: ::/0
+            except: [fc00::/7, fe80::/10]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: changedetection
+  namespace: sitewatch
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: changedetection
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sitewatch-app
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: archive
+      ports:
+        - {protocol: TCP, port: 5000}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: browser
+      ports:
+        - {protocol: TCP, port: 3000}
+    # Notifications to the app's /notify endpoint (added later).
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sitewatch-app
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: browser
+  namespace: sitewatch
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: browser
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: changedetection
+      ports:
+        - {protocol: TCP, port: 3000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sitewatch-app
+  namespace: sitewatch
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sitewatch-app
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: changedetection
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: changedetection
+      ports:
+        - {protocol: TCP, port: 5000}
+    # Kubernetes API (creates archive Jobs). k3s serves it on the node address; the
+    # kubernetes Service ClusterIP is DNATed to this before the policy is checked.
+    - to:
+        - ipBlock:
+            cidr: 100.66.178.5/32
+      ports:
+        - {protocol: TCP, port: 6443}
+    # Cloudflare Access JWKS (team domain), HTTPS on the public internet.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+        - ipBlock:
+            cidr: ::/0
+            except: [fc00::/7, fe80::/10]
+      ports:
+        - {protocol: TCP, port: 443}
+---
+# The archive Job's plan step reads the watch list from changedetection.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: archive
+  namespace: sitewatch
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: archive
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: changedetection
+      ports:
+        - {protocol: TCP, port: 5000}

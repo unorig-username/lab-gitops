@@ -1,0 +1,19 @@
+# Moves to apps/ once its Secrets exist (see README). Until then root does not sync it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sitewatch
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/unorig-username/lab-gitops.git
+    targetRevision: main
+    path: apps-src/sitewatch
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sitewatch
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

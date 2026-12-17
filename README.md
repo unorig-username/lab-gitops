@@ -7,6 +7,9 @@ The repo is public and generic: it holds no secrets, addresses, or private hostn
 
 - `bootstrap/`: one-time install files (Argo CD values, the `root` Application).
 - `apps/`: one Argo `Application` per file; `root` picks up anything added here.
+- `pending-apps/`: Applications whose Secrets do not exist yet. `root` does not read this folder; move a file to `apps/` to deploy it.
+- `platform/cloudflared/`: Cloudflare Tunnel, the only way in from the internet.
+- `apps-src/sitewatch/`: sitewatch and its changedetection.io instance.
 
 ## Bootstrap
 
@@ -29,3 +32,61 @@ No ingress. Use a port-forward and open https://localhost:8080:
 kubectl -n argocd port-forward svc/argocd-server 8080:443
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
 ```
+
+## sitewatch
+
+sitewatch watches websites for changes with [changedetection.io](https://github.com/dgtlmoon/changedetection.io) and keeps a daily, verifiable archive of the watched pages: a [browsertrix-crawler](https://github.com/webrecorder/browsertrix-crawler) WACZ per run, hashed, OpenTimestamps-stamped, copied to object storage and submitted to the Wayback Machine. It also serves a status page, a replay viewer and an MCP endpoint.
+
+Nothing listens on a public port. Cloudflare Tunnel (`platform/cloudflared`) carries four hostnames, each behind Cloudflare Access:
+
+| Hostname | Service |
+|---|---|
+| `watch.coreyjones.dev` | changedetection.io (`changedetection:5000`), no password of its own |
+| `archive.coreyjones.dev` | sitewatch status page (`sitewatch-app:8080`); `/notify` answers 404 at the tunnel |
+| `replay.coreyjones.dev` | sitewatch replay, its own origin (`sitewatch-app:8080`) |
+| `mcp.coreyjones.dev` | sitewatch MCP endpoint, its own Access application (`sitewatch-app:8080`) |
+
+The archive CronJob runs daily at 06:10 America/Chicago. Data lives on hostPath volumes under `/srv/data/sitewatch/` (Retain).
+
+### Secrets
+
+Not in git. Each is created from files with `--from-file`; the key names below are what the manifests read.
+
+| Namespace | Secret | Keys |
+|---|---|---|
+| `cloudflared` | `tunnel-credentials` | `credentials.json` |
+| `sitewatch` | `cf-access` | `team_domain`, `aud`, `mcp_aud` |
+| `sitewatch` | `form-secret` | `form_secret` |
+| `sitewatch` | `cd-api-key` | `cd_api_key` |
+| `sitewatch` | `ia-keys` | `ia_access`, `ia_secret` |
+| `sitewatch` | `r2` | `r2_account_id`, `r2_access_key`, `r2_secret_key` |
+| `sitewatch` | `healthchecks` | `hc_ping_url` |
+| `sitewatch` | `apprise` | `apprise_url` (optional; seal skips email without it) |
+
+```sh
+S=~/.secrets/sitewatch
+kubectl -n cloudflared create secret generic tunnel-credentials --from-file=credentials.json=$S/credentials.json
+kubectl -n sitewatch create secret generic cf-access \
+  --from-file=team_domain=$S/cf_team_domain --from-file=aud=$S/cf_aud --from-file=mcp_aud=$S/cf_mcp_aud
+openssl rand -hex 32 > $S/form_secret
+kubectl -n sitewatch create secret generic form-secret --from-file=form_secret=$S/form_secret
+kubectl -n sitewatch create secret generic cd-api-key --from-file=cd_api_key=$S/cd_api_key
+kubectl -n sitewatch create secret generic ia-keys --from-file=ia_access=$S/ia_access --from-file=ia_secret=$S/ia_secret
+kubectl -n sitewatch create secret generic r2 --from-file=r2_account_id=$S/r2_account_id \
+  --from-file=r2_access_key=$S/r2_access_key --from-file=r2_secret_key=$S/r2_secret_key
+kubectl -n sitewatch create secret generic healthchecks --from-file=hc_ping_url=$S/hc_ping_url
+kubectl -n sitewatch create secret generic apprise --from-file=apprise_url=$S/apprise_url
+```
+
+Files must not end in a newline that the app would read as part of the value (`printf %s`, not `echo`).
+
+### Going live
+
+1. On the node: `sudo install -d -o 10001 -g 10001 /srv/data/sitewatch/changedetection /srv/data/sitewatch/runs`.
+2. Create the tunnel (`cloudflared tunnel create sitewatch-lab`, `cloudflared tunnel route dns` for the four hostnames) and the Access applications.
+3. Create the namespaces first so the Secrets have somewhere to go: `kubectl apply -f platform/cloudflared/namespace.yaml -f apps-src/sitewatch/namespace.yaml`.
+4. Create every Secret above except `cd-api-key`.
+5. `git mv pending-apps/cloudflared.yaml apps/`, commit, push. Check the tunnel is healthy.
+6. `git mv pending-apps/sitewatch.yaml apps/`, commit, push. changedetection and the browser start; `sitewatch-app` waits (CreateContainerConfigError) until `cd-api-key` exists.
+7. In changedetection (`watch.coreyjones.dev`), generate the API key, save it to `$S/cd_api_key`, create `cd-api-key`. `sitewatch-app` then starts on its own.
+8. Test with `kubectl -n sitewatch create job dry1 --from=cronjob/archive`.
