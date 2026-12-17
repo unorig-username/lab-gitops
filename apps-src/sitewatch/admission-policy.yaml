@@ -2,7 +2,8 @@
 # let it run any image, command or Secret. This policy only admits Jobs from that service account
 # that are the archive CronJob's own Job: same containers in the same order with the same images,
 # command, args, env (only ARCHIVE_URLS and WAYBACK_FORCE may be added, as plain values on plan and
-# seal), volume mounts and volumes; its labels and owner; no API token, no host access, no exec hooks.
+# seal), resources, volume mounts and volumes; its labels, owner and Job settings; no API token,
+# no host access, no exec hooks, no scheduling or runtime overrides.
 # The `expected` block is generated from archive-cronjob.yaml: after changing the CronJob run
 #   uv run --with pyyaml scripts/sitewatch-admission-expected.py
 apiVersion: admissionregistration.k8s.io/v1
@@ -30,12 +31,26 @@ spec:
           "crawl": {"image": ["webrecorder/browsertrix-crawler@sha256:6e6e84ce2936624ed826194b41e7f9c09d29331eb41dd51f98ca6c0f6ca6e65d"], "command": ["sh", "-c", "set -eu\nSTAMP=$(cat /work/stamp)\ncase \"$STAMP\" in ''|*[!0-9TZ]*) echo \"bad stamp\" >&2; exit 1;; esac\nif [ -e \"/work/$STAMP/EMPTY\" ]; then echo \"nothing to crawl\"; exit 0; fi\nD=\"/crawl/$STAMP\"\nmkdir -p \"$D\"\nrc=0\ncrawl --config \"/work/$STAMP/crawl-config.yaml\" --collection \"$STAMP\" --cwd \"$D\" || rc=$?\necho \"$rc\" > \"$D/crawl.exit\"\nexit 0\n"], "args": [], "env": ["HOME=v:/tmp"], "mounts": ["work|/work|ro|", "crawl|/crawl|rw|", "crawl-tmp|/tmp|rw|", "dshm|/dev/shm|rw|"]},
           "seal": {"image": ["ghcr.io/unorig-username/sitewatch@sha256:7c76e29319938d51f7018a2c4180c71ec287b9d2b9775cd3a60c13a52835ca60"], "command": [], "args": ["seal", "--runs-dir", "/runs"], "env": ["IA_ACCESS=s:ia-keys/ia_access/req", "IA_SECRET=s:ia-keys/ia_secret/req", "R2_ACCOUNT_ID=s:r2/r2_account_id/req", "R2_ACCESS_KEY=s:r2/r2_access_key/req", "R2_SECRET_KEY=s:r2/r2_secret_key/req", "HC_PING_URL=s:healthchecks/hc_ping_url/req", "APPRISE_URL=s:apprise/apprise_url/opt", "CRAWL_DIR=v:/crawl", "SEAL_DEADLINE_S=v:7200", "STAMP_FILE=v:/stamp/stamp", "SEAL_COPY_CAP_BYTES=v:12000000000"], "mounts": ["stamp|/stamp|ro|", "crawl|/crawl|ro|", "runs|/runs|rw|", "tmp|/tmp|rw|"]},
         }
+    - name: resources
+      expression: |-
+        {
+          "stamp": {"requests": {"cpu": "10m", "ephemeral-storage": "16Mi", "memory": "16Mi"}, "limits": {"cpu": "100m", "ephemeral-storage": "64Mi", "memory": "64Mi"}},
+          "plan": {"requests": {"cpu": "50m", "ephemeral-storage": "64Mi", "memory": "128Mi"}, "limits": {"cpu": "500m", "ephemeral-storage": "512Mi", "memory": "256Mi"}},
+          "crawl": {"requests": {"cpu": "1", "ephemeral-storage": "12Gi", "memory": "2Gi"}, "limits": {"cpu": "2", "ephemeral-storage": "60Gi", "memory": "3Gi"}},
+          "seal": {"requests": {"cpu": "250m", "ephemeral-storage": "64Mi", "memory": "256Mi"}, "limits": {"cpu": "1", "ephemeral-storage": "512Mi", "memory": "1Gi"}},
+        }
+    - name: job
+      expression: '{"backoffLimit": 0, "activeDeadlineSeconds": 14400, "ttlSecondsAfterFinished": 604800}'
+    - name: podLabels
+      expression: '{"app.kubernetes.io/name": "archive"}'
+    - name: restartPolicy
+      expression: '"Never"'
     - name: initNames
       expression: '["stamp", "plan", "crawl"]'
     - name: mainNames
       expression: '["seal"]'
     - name: volumes
-      expression: '["stamp|emptyDir|", "work|emptyDir|", "crawl|emptyDir|", "runs|pvc|runs", "tmp|emptyDir|", "crawl-tmp|emptyDir|", "dshm|emptyDir|Memory"]'
+      expression: '["stamp|emptyDir||1Mi", "work|emptyDir||16Mi", "crawl|emptyDir||50Gi", "runs|pvc|runs", "tmp|emptyDir||256Mi", "crawl-tmp|emptyDir||2Gi", "dshm|emptyDir|Memory|1Gi"]'
     # END generated
     - name: pod
       expression: object.spec.template.spec
@@ -58,7 +73,7 @@ spec:
     - expression: >-
         variables.containers.all(c, (has(c.env) ? c.env : []).filter(e,
           !(c.name in ['plan', 'seal'] && e.name in variables.added)).map(e,
-          e.name + '=' + (has(e.value) ? 'v:' + e.value : '') + (!has(e.valueFrom) ? '' :
+          e.name + '=' + (has(e.value) && e.value != '' ? 'v:' + e.value : '') + (!has(e.valueFrom) ? '' :
             has(e.valueFrom.secretKeyRef) && !has(e.valueFrom.configMapKeyRef) && !has(e.valueFrom.fieldRef) &&
             !has(e.valueFrom.resourceFieldRef) && !has(e.valueFrom.fileKeyRef)
             ? 's:' + e.valueFrom.secretKeyRef.name + '/' + e.valueFrom.secretKeyRef.key + '/' +
@@ -68,8 +83,19 @@ spec:
       message: env must equal the archive CronJob's (plus ARCHIVE_URLS and WAYBACK_FORCE on plan and seal)
     - expression: >-
         variables.containers.all(c, !has(c.env) || c.env.all(e,
-          !(e.name in variables.added) || (c.name in ['plan', 'seal'] && !has(e.valueFrom))))
-      message: ARCHIVE_URLS and WAYBACK_FORCE are plain values, only on plan and seal
+          !(e.name in variables.added) || (c.name in ['plan', 'seal'] && !has(e.valueFrom) &&
+            (!has(e.value) || !e.value.contains('$')) &&
+            (e.name != 'WAYBACK_FORCE' || (has(e.value) && e.value == '1')))))
+      message: ARCHIVE_URLS and WAYBACK_FORCE are plain values without $, only on plan and seal; WAYBACK_FORCE is "1"
+    - expression: >-
+        variables.containers.all(c, has(c.resources) && !has(c.resources.claims) &&
+          (has(c.resources.requests) ? c.resources.requests : {}) == variables.resources[c.name].requests &&
+          (has(c.resources.limits) ? c.resources.limits : {}) == variables.resources[c.name].limits)
+      message: container resources must equal the archive CronJob's
+    - expression: >-
+        variables.init.all(c, !has(c.restartPolicy)) &&
+        variables.containers.all(c, !has(c.volumeDevices) && !has(c.resizePolicy))
+      message: no sidecar init containers (restartPolicy), volumeDevices or resizePolicy
     - expression: >-
         variables.containers.all(c, (has(c.volumeMounts) ? c.volumeMounts : []).map(m,
           m.name + '|' + m.mountPath + '|' + (has(m.readOnly) && m.readOnly ? 'ro' : 'rw') + '|' +
@@ -78,7 +104,8 @@ spec:
       message: volume mounts must equal the archive CronJob's
     - expression: >-
         (has(variables.pod.volumes) ? variables.pod.volumes : []).map(v, v.name + '|' +
-          (has(v.emptyDir) ? 'emptyDir|' + (has(v.emptyDir.medium) ? v.emptyDir.medium : '')
+          (has(v.emptyDir) ? 'emptyDir|' + (has(v.emptyDir.medium) ? v.emptyDir.medium : '') + '|' +
+             (has(v.emptyDir.sizeLimit) ? string(v.emptyDir.sizeLimit) : '')
            : has(v.persistentVolumeClaim) ? 'pvc|' + v.persistentVolumeClaim.claimName : 'other')
         ) == variables.volumes
       message: volumes must equal the archive CronJob's (emptyDir and the runs claim only)
@@ -88,11 +115,45 @@ spec:
       message: no envFrom, workingDir, lifecycle hooks or probes (they would run other commands)
     - expression: >-
         has(object.metadata.labels) && 'app.kubernetes.io/name' in object.metadata.labels &&
-        object.metadata.labels['app.kubernetes.io/name'] == 'archive' &&
+        object.metadata.labels['app.kubernetes.io/name'] == 'archive'
+      message: the Job must carry app.kubernetes.io/name=archive
+    # Pod labels: exactly the template's, plus the selector labels the API server adds to every Job.
+    - expression: >-
         has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
-        'app.kubernetes.io/name' in object.spec.template.metadata.labels &&
-        object.spec.template.metadata.labels['app.kubernetes.io/name'] == 'archive'
-      message: the Job and its pod must carry app.kubernetes.io/name=archive (NetworkPolicy keys on it)
+        variables.podLabels.all(k, k in object.spec.template.metadata.labels &&
+          object.spec.template.metadata.labels[k] == variables.podLabels[k]) &&
+        object.spec.template.metadata.labels.all(k, k in variables.podLabels ||
+          (k in ['batch.kubernetes.io/job-name', 'job-name'] &&
+             object.spec.template.metadata.labels[k] == object.metadata.name) ||
+          (k in ['batch.kubernetes.io/controller-uid', 'controller-uid'] &&
+             object.spec.template.metadata.labels[k] == object.metadata.uid))
+      message: pod labels must be exactly the archive CronJob's (NetworkPolicy keys on them)
+    - expression: >-
+        (!has(object.spec.parallelism) || object.spec.parallelism == 1) &&
+        (!has(object.spec.completions) || object.spec.completions == 1) &&
+        has(object.spec.backoffLimit) && object.spec.backoffLimit == variables.job.backoffLimit &&
+        has(object.spec.activeDeadlineSeconds) &&
+        object.spec.activeDeadlineSeconds == variables.job.activeDeadlineSeconds &&
+        has(object.spec.ttlSecondsAfterFinished) &&
+        object.spec.ttlSecondsAfterFinished == variables.job.ttlSecondsAfterFinished
+      message: one pod, and backoffLimit, activeDeadlineSeconds, ttlSecondsAfterFinished equal to the CronJob's
+    - expression: >-
+        !has(object.spec.podFailurePolicy) && !has(object.spec.successPolicy) &&
+        (!has(object.spec.completionMode) || object.spec.completionMode == 'NonIndexed') &&
+        !(has(object.spec.suspend) && object.spec.suspend) &&
+        !(has(object.spec.manualSelector) && object.spec.manualSelector) &&
+        !has(object.spec.backoffLimitPerIndex) && !has(object.spec.maxFailedIndexes)
+      message: no podFailurePolicy, successPolicy, indexed mode, suspend, manualSelector or per-index limits
+    - expression: >-
+        !has(variables.pod.priorityClassName) && !has(variables.pod.priority) &&
+        !has(variables.pod.runtimeClassName) && !has(variables.pod.dnsConfig) &&
+        (!has(variables.pod.dnsPolicy) || variables.pod.dnsPolicy == 'ClusterFirst') &&
+        !has(variables.pod.tolerations) && !has(variables.pod.affinity) && !has(variables.pod.nodeSelector) &&
+        !has(variables.pod.topologySpreadConstraints) && !has(variables.pod.schedulingGates) &&
+        !has(variables.pod.hostname) && !has(variables.pod.subdomain) && !has(variables.pod.overhead) &&
+        !has(variables.pod.resourceClaims) && !has(variables.pod.resources) &&
+        has(variables.pod.restartPolicy) && variables.pod.restartPolicy == variables.restartPolicy
+      message: no scheduling, DNS or runtime overrides; restartPolicy equal to the CronJob's
     - expression: >-
         has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(r,
           r.apiVersion == 'batch/v1' && r.kind == 'CronJob' && r.name == 'archive')

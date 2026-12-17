@@ -8,6 +8,7 @@ expected values are derived from archive-cronjob.yaml. Run after any change to t
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -29,9 +30,12 @@ def lst(xs) -> str:
 
 
 def env_sig(e: dict) -> str:
-    # Must match the env signature the policy computes from the request.
+    # Must match the env signature the policy computes from the request. An empty value is
+    # dropped by the API server (omitempty), so it signs the same as no value.
+    if not isinstance(e.get("value", ""), str):
+        sys.exit(f"env {e['name']}: quote the value so it is a string")
     out = e["name"] + "="
-    if "value" in e:
+    if e.get("value"):
         out += "v:" + e["value"]
     if "valueFrom" in e:
         r = e["valueFrom"].get("secretKeyRef")
@@ -42,20 +46,46 @@ def env_sig(e: dict) -> str:
 
 
 def mount_sig(m: dict) -> str:
+    if "subPathExpr" in m:
+        sys.exit(f"volumeMount {m['name']}: subPathExpr is not supported by the admission policy")
     return f"{m['name']}|{m['mountPath']}|{'ro' if m.get('readOnly') else 'rw'}|{m.get('subPath', '')}"
 
 
 def vol_sig(v: dict) -> str:
     if "emptyDir" in v:
-        return f"{v['name']}|emptyDir|{(v['emptyDir'] or {}).get('medium', '')}"
+        e = v["emptyDir"] or {}
+        return f"{v['name']}|emptyDir|{e.get('medium', '')}|{quantity(e.get('sizeLimit', ''))}"
     if "persistentVolumeClaim" in v:
         return f"{v['name']}|pvc|{v['persistentVolumeClaim']['claimName']}"
     sys.exit(f"unsupported volume in CronJob: {v['name']}")
 
 
+def quantity(q) -> str:
+    # The policy sees quantities as the API server prints them; only write forms it keeps as is.
+    q = str(q)
+    if q and not re.fullmatch(r"[1-9][0-9]*(m|Ki|Mi|Gi|Ti)?", q):
+        sys.exit(f"write quantity {q!r} in canonical form (e.g. 500m, 2, 64Mi, 2Gi)")
+    return q
+
+
+def qmap(m: dict) -> str:
+    return "{" + ", ".join(f"{s(k)}: {s(quantity(v))}" for k, v in sorted(m.items())) + "}"
+
+
 def render() -> str:
-    pod = yaml.safe_load(CRONJOB.read_text())["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    job = yaml.safe_load(CRONJOB.read_text())["spec"]["jobTemplate"]["spec"]
+    tmpl = job["template"]
+    pod = tmpl["spec"]
     init, main = pod.get("initContainers", []), pod["containers"]
+    # Everything else is refused by the policy, so the CronJob must not use it either.
+    if extra := set(job) - {"backoffLimit", "activeDeadlineSeconds", "ttlSecondsAfterFinished", "template"}:
+        sys.exit(f"jobTemplate.spec fields the policy does not model: {sorted(extra)}")
+    if extra := set(pod) - {"restartPolicy", "automountServiceAccountToken", "enableServiceLinks",
+                            "securityContext", "initContainers", "containers", "volumes"}:
+        sys.exit(f"pod spec fields the policy does not model: {sorted(extra)}")
+    for c in init + main:
+        if set(c.get("resources", {})) - {"requests", "limits"}:
+            sys.exit(f"container {c['name']}: only resources.requests and .limits are supported")
     lines = [BEGIN, "    - name: expected\n", "      expression: |-\n", IND + "{\n"]
     for c in init + main:
         if set(c) - {"name", "image", "command", "args", "env", "resources", "securityContext", "volumeMounts"}:
@@ -65,7 +95,17 @@ def render() -> str:
             f"\"args\": {lst(c.get('args', []))}, \"env\": {lst(env_sig(e) for e in c.get('env', []))}, "
             f"\"mounts\": {lst(mount_sig(m) for m in c.get('volumeMounts', []))}}},\n"
         )
+    lines += [IND + "}\n", "    - name: resources\n", "      expression: |-\n", IND + "{\n"]
+    for c in init + main:
+        r = c.get("resources", {})
+        lines.append(f"{IND}  {s(c['name'])}: {{\"requests\": {qmap(r.get('requests', {}))}, "
+                     f"\"limits\": {qmap(r.get('limits', {}))}}},\n")
+    jobvals = {k: job[k] for k in ("backoffLimit", "activeDeadlineSeconds", "ttlSecondsAfterFinished")}
+    labels = tmpl["metadata"]["labels"]
     lines += [IND + "}\n",
+              "    - name: job\n", f"      expression: '{json.dumps(jobvals)}'\n",
+              "    - name: podLabels\n", f"      expression: '{json.dumps(labels)}'\n",
+              "    - name: restartPolicy\n", f"      expression: '{s(pod['restartPolicy'])}'\n",
               "    - name: initNames\n", f"      expression: '{lst(c['name'] for c in init)}'\n",
               "    - name: mainNames\n", f"      expression: '{lst(c['name'] for c in main)}'\n",
               "    - name: volumes\n", f"      expression: '{lst(vol_sig(v) for v in pod.get('volumes', []))}'\n",
