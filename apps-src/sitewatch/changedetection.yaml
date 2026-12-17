@@ -31,7 +31,8 @@ spec:
             - name: PLAYWRIGHT_DRIVER_URL
               value: ws://browser:3000
             - name: BASE_URL
-              value: https://watch.coreyjones.dev
+              valueFrom:
+                secretKeyRef: {name: sitewatch-hosts, key: watch_base_url}
             # Refuses watch URLs and requests-fetcher redirects that resolve to private/reserved
             # addresses (0.71.3 default, set explicitly). Browser fetches redirect inside Chrome, so
             # the egress NetworkPolicy on the browser pod is what blocks those.

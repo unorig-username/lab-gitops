@@ -68,9 +68,11 @@ spec:
               mountPath: /etc/cloudflared/creds
               readOnly: true
       volumes:
+        # Created by hand (README): it names the public hostnames, the tunnel and the Access audiences,
+        # which stay out of this public repo.
         - name: config
-          configMap:
-            name: cloudflared
+          secret:
+            secretName: cloudflared-config
         - name: creds
           secret:
             secretName: tunnel-credentials

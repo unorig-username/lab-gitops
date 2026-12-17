@@ -1,7 +1,7 @@
 # sitewatch-app may create Jobs (for "Archive now"). If the app were taken over, that right would
 # let it run any image, command or Secret. This policy only admits Jobs from that service account
 # that are the archive CronJob's own Job: same containers in the same order with the same images,
-# command, args, env (only ARCHIVE_URLS and WAYBACK_FORCE may be added, as plain values on plan and
+# command, args, env (only ARCHIVE_URLS, ARCHIVE_ALL and WAYBACK_FORCE may be added, as plain values on plan and
 # seal), resources, volume mounts and volumes; its labels, owner and Job settings; no API token,
 # no host access, no exec hooks, no scheduling or runtime overrides.
 # The `expected` block is generated from archive-cronjob.yaml: after changing the CronJob run
@@ -59,7 +59,7 @@ spec:
     - name: containers
       expression: variables.init + variables.pod.containers
     - name: added
-      expression: "['ARCHIVE_URLS', 'WAYBACK_FORCE']"
+      expression: "['ARCHIVE_URLS', 'ARCHIVE_ALL', 'WAYBACK_FORCE']"
   validations:
     - expression: >-
         variables.init.map(c, c.name) == variables.initNames &&
@@ -83,13 +83,13 @@ spec:
             ? 'f:' + e.valueFrom.fieldRef.fieldPath
             : 'other')
         ) == variables.expected[c.name].env)
-      message: env must equal the archive CronJob's (plus ARCHIVE_URLS and WAYBACK_FORCE on plan and seal)
+      message: env must equal the archive CronJob's (plus ARCHIVE_URLS, ARCHIVE_ALL and WAYBACK_FORCE on plan and seal)
     - expression: >-
         variables.containers.all(c, !has(c.env) || c.env.all(e,
           !(e.name in variables.added) || (c.name in ['plan', 'seal'] && !has(e.valueFrom) &&
             (!has(e.value) || !e.value.contains('$')) &&
-            (e.name != 'WAYBACK_FORCE' || (has(e.value) && e.value == '1')))))
-      message: ARCHIVE_URLS and WAYBACK_FORCE are plain values without $, only on plan and seal; WAYBACK_FORCE is "1"
+            (!(e.name in ['WAYBACK_FORCE', 'ARCHIVE_ALL']) || (has(e.value) && e.value == '1')))))
+      message: ARCHIVE_URLS, ARCHIVE_ALL and WAYBACK_FORCE are plain values without $, only on plan and seal; ARCHIVE_ALL and WAYBACK_FORCE are "1"
     - expression: >-
         variables.containers.all(c, has(c.resources) && !has(c.resources.claims) &&
           (has(c.resources.requests) ? c.resources.requests : {}) == variables.resources[c.name].requests &&

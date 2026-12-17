@@ -72,11 +72,14 @@ spec:
             - name: RUNS_DIR
               value: /runs
             - name: PUBLIC_BASE_URL
-              value: https://archive.coreyjones.dev
+              valueFrom:
+                secretKeyRef: {name: sitewatch-hosts, key: public_base_url}
             - name: REPLAY_BASE_URL
-              value: https://replay.coreyjones.dev
+              valueFrom:
+                secretKeyRef: {name: sitewatch-hosts, key: replay_base_url}
             - name: MCP_BASE_URL
-              value: https://mcp.coreyjones.dev
+              valueFrom:
+                secretKeyRef: {name: sitewatch-hosts, key: mcp_base_url}
             - name: CD_URL
               value: http://changedetection:5000
             - name: CD_API_KEY
