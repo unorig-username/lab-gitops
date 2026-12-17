@@ -47,7 +47,8 @@ spec:
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
-            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+                     192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4]
         - ipBlock:
             cidr: ::/0
             except: [fc00::/7, fe80::/10]
@@ -139,23 +140,20 @@ spec:
               app.kubernetes.io/name: changedetection
       ports:
         - {protocol: TCP, port: 5000}
-    # Kubernetes API (creates archive Jobs). k3s serves it on the node address (tailnet, CGNAT
-    # range); the kubernetes Service ClusterIP is DNATed to it, so allow both forms.
+    # Kubernetes API (creates archive Jobs). k3s serves it on the node's tailnet address (CGNAT
+    # range, not written here); kube-proxy DNATs the kubernetes Service (10.43.0.1:443) to it
+    # before the policy is checked, so only the post-DNAT address:port needs allowing.
     - to:
         - ipBlock:
             cidr: 100.64.0.0/10
       ports:
         - {protocol: TCP, port: 6443}
-    - to:
-        - ipBlock:
-            cidr: 10.43.0.1/32
-      ports:
-        - {protocol: TCP, port: 443}
     # Cloudflare Access JWKS (team domain), HTTPS on the public internet.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
-            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+                     192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4]
         - ipBlock:
             cidr: ::/0
             except: [fc00::/7, fe80::/10]

@@ -54,6 +54,7 @@ spec:
     spec:
       serviceAccountName: sitewatch-app
       automountServiceAccountToken: true
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -62,8 +63,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          # ghcr.io/unorig-username/sitewatch:v0.2.0
-          image: ghcr.io/unorig-username/sitewatch@sha256:c75dd6cfc59eef601e082954a82d8ccdf73b4e727f39682fd03bc8a28fb8b395
+          # ghcr.io/unorig-username/sitewatch:v0.2.1
+          image: ghcr.io/unorig-username/sitewatch@sha256:7c76e29319938d51f7018a2c4180c71ec287b9d2b9775cd3a60c13a52835ca60
           args: [serve, --host, 0.0.0.0, --port, "8080", --internal-port, "8081"]
           env:
             - name: REQUIRE_ACCESS_JWT
@@ -117,9 +118,11 @@ spec:
             requests:
               cpu: 100m
               memory: 256Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: 500m
               memory: 512Mi
+              ephemeral-storage: 1Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

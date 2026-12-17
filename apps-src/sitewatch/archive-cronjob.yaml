@@ -9,6 +9,8 @@ spec:
   schedule: "10 6 * * *"
   timeZone: America/Chicago
   concurrencyPolicy: Forbid
+  # A run missed by more than an hour (node down) is skipped, not started late.
+  startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 7
   failedJobsHistoryLimit: 7
   jobTemplate:
@@ -17,6 +19,8 @@ spec:
         app.kubernetes.io/name: archive
     spec:
       backoffLimit: 0
+      # 14400 = crawl timeLimit 5400 (plan's crawl config) + seal SEAL_DEADLINE_S 7200 + 1800 margin
+      # (stamp, plan, image pulls, hashing, OTS, R2 uploads). Change all three together.
       activeDeadlineSeconds: 14400
       ttlSecondsAfterFinished: 604800
       template:
@@ -27,6 +31,7 @@ spec:
           restartPolicy: Never
           # No container here talks to the Kubernetes API; the crawler gets no token and no Secrets.
           automountServiceAccountToken: false
+          enableServiceLinks: false
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001
@@ -35,12 +40,13 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: stamp
-              # ghcr.io/unorig-username/sitewatch:v0.2.0
-              image: ghcr.io/unorig-username/sitewatch@sha256:c75dd6cfc59eef601e082954a82d8ccdf73b4e727f39682fd03bc8a28fb8b395
-              command: [sh, -c, "date -u +%Y%m%dT%H%M%SZ > /work/stamp"]
+              # ghcr.io/unorig-username/sitewatch:v0.2.1
+              image: ghcr.io/unorig-username/sitewatch@sha256:7c76e29319938d51f7018a2c4180c71ec287b9d2b9775cd3a60c13a52835ca60
+              # Also kept in its own volume for seal, which does not mount /work.
+              command: [sh, -c, "date -u +%Y%m%dT%H%M%SZ > /work/stamp && cp /work/stamp /stamp/stamp"]
               resources:
-                requests: {cpu: 10m, memory: 16Mi}
-                limits: {cpu: 100m, memory: 64Mi}
+                requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
+                limits: {cpu: 100m, memory: 64Mi, ephemeral-storage: 64Mi}
               securityContext: &restricted
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -48,9 +54,10 @@ spec:
                   drop: [ALL]
               volumeMounts:
                 - {name: work, mountPath: /work}
+                - {name: stamp, mountPath: /stamp}
             - name: plan
-              # ghcr.io/unorig-username/sitewatch:v0.2.0
-              image: ghcr.io/unorig-username/sitewatch@sha256:c75dd6cfc59eef601e082954a82d8ccdf73b4e727f39682fd03bc8a28fb8b395
+              # ghcr.io/unorig-username/sitewatch:v0.2.1
+              image: ghcr.io/unorig-username/sitewatch@sha256:7c76e29319938d51f7018a2c4180c71ec287b9d2b9775cd3a60c13a52835ca60
               args: [plan, --runs-dir, /runs]
               # Targets come from the app's cluster-only listener; the Job holds no changedetection key.
               env:
@@ -62,8 +69,8 @@ spec:
                 - name: WORK_DIR
                   value: /work
               resources:
-                requests: {cpu: 50m, memory: 128Mi}
-                limits: {cpu: 500m, memory: 256Mi}
+                requests: {cpu: 50m, memory: 128Mi, ephemeral-storage: 64Mi}
+                limits: {cpu: 500m, memory: 256Mi, ephemeral-storage: 512Mi}
               securityContext: *restricted
               volumeMounts:
                 - {name: work, mountPath: /work}
@@ -94,8 +101,10 @@ spec:
                 - name: HOME
                   value: /tmp
               resources:
-                requests: {cpu: "1", memory: 2Gi}
-                limits: {cpu: "2", memory: 3Gi}
+                # The pod's ephemeral limit is the largest of these; it must cover /crawl (50Gi), its /tmp
+                # and /dev/shm. Browsertrix stops at sizeLimit 10 GB, so the request stays well below.
+                requests: {cpu: "1", memory: 2Gi, ephemeral-storage: 12Gi}
+                limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 60Gi}
               securityContext: *restricted
               volumeMounts:
                 - {name: work, mountPath: /work, readOnly: true}
@@ -106,8 +115,8 @@ spec:
                 - {name: dshm, mountPath: /dev/shm}
           containers:
             - name: seal
-              # ghcr.io/unorig-username/sitewatch:v0.2.0
-              image: ghcr.io/unorig-username/sitewatch@sha256:c75dd6cfc59eef601e082954a82d8ccdf73b4e727f39682fd03bc8a28fb8b395
+              # ghcr.io/unorig-username/sitewatch:v0.2.1
+              image: ghcr.io/unorig-username/sitewatch@sha256:7c76e29319938d51f7018a2c4180c71ec287b9d2b9775cd3a60c13a52835ca60
               args: [seal, --runs-dir, /runs]
               env:
                 - name: IA_ACCESS
@@ -135,16 +144,26 @@ spec:
                 # Copies only the WACZ and page list from the crawl's scratch space into /runs.
                 - name: CRAWL_DIR
                   value: /crawl
+                # Wayback budget; part of activeDeadlineSeconds above.
+                - name: SEAL_DEADLINE_S
+                  value: "7200"
+                - name: STAMP_FILE
+                  value: /stamp/stamp
               resources:
-                requests: {cpu: 250m, memory: 256Mi}
-                limits: {cpu: "1", memory: 1Gi}
+                requests: {cpu: 250m, memory: 256Mi, ephemeral-storage: 64Mi}
+                limits: {cpu: "1", memory: 1Gi, ephemeral-storage: 512Mi}
               securityContext: *restricted
               volumeMounts:
-                - {name: work, mountPath: /work, readOnly: true}
+                # Seal's stamp comes from a volume the crawl never mounts, so a hijacked crawl
+                # cannot point seal at an earlier run's directory.
+                - {name: stamp, mountPath: /stamp, readOnly: true}
                 - {name: crawl, mountPath: /crawl, readOnly: true}
                 - {name: runs, mountPath: /runs}
                 - {name: tmp, mountPath: /tmp}
           volumes:
+            - name: stamp
+              emptyDir:
+                sizeLimit: 1Mi
             - name: work
               emptyDir:
                 sizeLimit: 16Mi

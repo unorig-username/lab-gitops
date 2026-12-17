@@ -1,0 +1,80 @@
+# sitewatch-app may create Jobs (for "Archive now"). If the app were taken over, that right would
+# let it run any image with any Secret. This policy only admits Jobs from that service account
+# that look like the archive CronJob's own: its pinned images, its Secrets, its labels and owner,
+# no API token, no host access, and volumes limited to emptyDir and the runs claim.
+# Keep the image list in step with archive-cronjob.yaml on every image bump.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sitewatch-archive-job
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [jobs]
+  matchConditions:
+    - name: from-sitewatch-app
+      expression: request.userInfo.username == 'system:serviceaccount:sitewatch:sitewatch-app'
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+    - name: containers
+      expression: >-
+        variables.pod.containers +
+        (has(variables.pod.initContainers) ? variables.pod.initContainers : [])
+    - name: images
+      expression: >-
+        ['ghcr.io/unorig-username/sitewatch@sha256:7c76e29319938d51f7018a2c4180c71ec287b9d2b9775cd3a60c13a52835ca60',
+         'webrecorder/browsertrix-crawler@sha256:6e6e84ce2936624ed826194b41e7f9c09d29331eb41dd51f98ca6c0f6ca6e65d']
+    - name: secrets
+      expression: "['internal-token', 'ia-keys', 'r2', 'healthchecks', 'apprise']"
+  validations:
+    - expression: variables.containers.all(c, c.image in variables.images)
+      message: every container image must be one of the archive CronJob's pinned digests
+    - expression: >-
+        variables.containers.all(c, !has(c.env) || c.env.all(e,
+          !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) || e.valueFrom.secretKeyRef.name in variables.secrets))
+      message: env may only reference the archive CronJob's Secrets
+    - expression: >-
+        variables.containers.all(c, !has(c.envFrom) || c.envFrom.all(f,
+          !has(f.secretRef) || f.secretRef.name in variables.secrets))
+      message: envFrom may only reference the archive CronJob's Secrets
+    - expression: >-
+        !has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir) ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'runs'))
+      message: volumes must be emptyDir or the runs claim (no hostPath, Secret or projected volumes)
+    - expression: >-
+        has(object.metadata.labels) && 'app.kubernetes.io/name' in object.metadata.labels &&
+        object.metadata.labels['app.kubernetes.io/name'] == 'archive' &&
+        has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
+        'app.kubernetes.io/name' in object.spec.template.metadata.labels &&
+        object.spec.template.metadata.labels['app.kubernetes.io/name'] == 'archive'
+      message: the Job and its pod must carry app.kubernetes.io/name=archive (NetworkPolicy keys on it)
+    - expression: >-
+        has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(r,
+          r.apiVersion == 'batch/v1' && r.kind == 'CronJob' && r.name == 'archive')
+      message: the Job must be owned by the archive CronJob
+    - expression: >-
+        has(variables.pod.automountServiceAccountToken) && variables.pod.automountServiceAccountToken == false &&
+        (!has(variables.pod.serviceAccountName) || variables.pod.serviceAccountName == 'default')
+      message: the archive pod gets no API token and only the default service account
+    - expression: >-
+        !(has(variables.pod.hostNetwork) && variables.pod.hostNetwork) &&
+        !(has(variables.pod.hostPID) && variables.pod.hostPID) &&
+        !(has(variables.pod.hostIPC) && variables.pod.hostIPC)
+      message: no host network, PID or IPC namespaces
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sitewatch-archive-job
+spec:
+  policyName: sitewatch-archive-job
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: sitewatch

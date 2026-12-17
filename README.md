@@ -48,6 +48,8 @@ Nothing listens on a public port. Cloudflare Tunnel (`platform/cloudflared`) car
 
 The archive CronJob runs daily at 06:10 America/Chicago. Data lives on hostPath volumes under `/srv/data/sitewatch/` (Retain).
 
+"Archive now" lets `sitewatch-app` create Jobs from that CronJob. The ValidatingAdmissionPolicy `sitewatch-archive-job` (`apps-src/sitewatch/admission-policy.yaml`) only admits Jobs from that service account that match the CronJob's pinned images, Secrets, labels and owner. Update its image list whenever the CronJob's image digests change, or "Archive now" is refused.
+
 ### Secrets
 
 Not in git. Each is created from files with `--from-file`; the key names below are what the manifests read.
