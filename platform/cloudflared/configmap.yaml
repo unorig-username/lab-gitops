@@ -7,6 +7,7 @@ data:
   config.yaml: |
     tunnel: 75249659-31bf-4547-b523-9c860645813c  # sitewatch-lab
     credentials-file: /etc/cloudflared/creds/credentials.json
+    protocol: http2  # QUIC packets exceed the flannel VXLAN MTU ("message too long")
     # Each host also checks the Cloudflare Access token at the tunnel, not only at the edge.
     ingress:
       - hostname: watch.coreyjones.dev
